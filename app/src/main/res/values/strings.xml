@@ -128,6 +128,36 @@
     <string name="inventory_edit_product">Edit Product</string>
     <string name="inventory_tax_category_label">Tax Category</string>
     <string name="inventory_custom_rate_label">Product Custom Rate % (optional)</string>
+    <string name="product_sold_in_packs_toggle">Sold in packs?</string>
+    <string name="product_sold_in_packs_hint">Stock stays in %1$s. Packs only change how you enter and view quantities.</string>
+    <string name="product_pack_unit_label">Pack Unit Name * (e.g. Pack or Carton)</string>
+    <string name="product_units_per_pack_label">Units per Pack * (2–10,000)</string>
+    <string name="product_pack_price_preview">Pack price = %1$s (%2$s × %3$d)</string>
+    <string name="product_pack_edit_warning">Changing pack size does not change stock. Stock stays in %1$s, so this only changes how numbers are displayed.</string>
+    <string name="product_pack_both_or_neither">Enter both a pack unit name and units per pack, or turn off pack units.</string>
+    <string name="product_pack_unit_too_long">Pack unit name must be 30 characters or fewer.</string>
+    <string name="product_units_per_pack_range">Units per pack must be between 2 and 10,000.</string>
+    <string name="pack_unit_selector_label">Enter quantity in</string>
+    <string name="pack_live_preview">%1$d %2$s = %3$d %4$s</string>
+    <string name="pack_receive_cost_hint">Unit Cost (per %1$s)</string>
+    <string name="pack_delivery_price_hint">Unit Price (%1$s per %2$s)</string>
+    <string name="pack_adjust_add">Add (+)</string>
+    <string name="pack_adjust_remove">Remove (-)</string>
+    <string name="pack_adjust_delta_preview">Ledger delta: %1$s</string>
+    <string name="pack_positive_whole_required">Enter a whole number greater than 0 (decimals and negatives are not allowed).</string>
+    <string name="pack_input_packs_label">Packs (%1$s)</string>
+    <string name="pack_input_loose_label">Loose (%1$s)</string>
+    <string name="pack_whole_numbers_only">Enter whole numbers only (no decimals or negative values).</string>
+    <string name="pack_quantity_overflow">Quantity is too large to calculate.</string>
+    <string name="pack_display_total_suffix">%1$d total</string>
+    <string name="expiry_date_label">Expiry Date</string>
+    <string name="expiry_date_none">No expiry</string>
+    <string name="expiry_date_pick_title">Select Expiry Date</string>
+    <string name="expiry_date_open_picker_cd">Choose expiry date</string>
+    <string name="expiry_date_clear">Clear</string>
+    <string name="expiry_date_clear_cd">Clear expiry date (no expiry)</string>
+    <string name="expiry_date_select_action">Select</string>
+    <string name="expiry_date_past_blocked">Past expiry dates are not allowed when receiving new stock.</string>
 
     <!-- Stock Count (Stocktake) -->
     <string name="stock_count_btn">Stock Count</string>
@@ -147,6 +177,8 @@
     <string name="stock_count_enter_qty_title">Enter Counted Quantity</string>
     <string name="stock_count_current_system_info">Current system quantity: %1$d %2$s</string>
     <string name="stock_count_counted_qty_label">Counted quantity (%1$s) *</string>
+    <string name="stock_count_pack_total_preview">Total: %1$d %2$s (%3$s)</string>
+    <string name="stock_count_pack_qty_invalid">Enter whole numbers 0 or higher for packs and loose units.</string>
     <string name="stock_count_qty_invalid">Enter a valid whole number (0 or higher).</string>
     <string name="stock_count_save_line">Add to Count</string>
     <string name="stock_count_update_line">Update Count</string>

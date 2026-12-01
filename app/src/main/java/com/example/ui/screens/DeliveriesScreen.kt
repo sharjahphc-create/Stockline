@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -46,6 +47,9 @@ import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -62,6 +66,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -76,6 +81,7 @@ import com.example.domain.BatchCandidate
 import com.example.domain.FefoAllocationResult
 import com.example.domain.FefoAllocator
 import com.example.domain.MoneyMath
+import com.example.domain.PackConverter
 import com.example.domain.PdfDocumentGenerator
 import com.example.ui.StockLineViewModel
 import com.example.ui.WorkspaceData
@@ -546,8 +552,14 @@ private fun NewDeliveryBuilderScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(line.product.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val qtyDisplay = PackConverter.formatStock(
+                                    baseUnits = line.quantity,
+                                    unitsPerPack = line.product.unitsPerPack,
+                                    packName = line.product.packUnit,
+                                    baseUnitName = line.product.unit
+                                )
                                 Text(
-                                    "${line.quantity} ${line.product.unit} × ${MoneyMath.formatMinor(line.unitPriceMinor, sym)}" +
+                                    "$qtyDisplay @ ${MoneyMath.formatMinor(line.unitPriceMinor, sym)}/${line.product.unit}" +
                                         if (line.discountBps > 0) " (${MoneyMath.formatBpsAsPercent(line.discountBps)} off)" else "",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -571,11 +583,17 @@ private fun NewDeliveryBuilderScreen(
                                 )
                             }
                             is FefoAllocationResult.InsufficientStock -> {
+                                val availDisplay = PackConverter.formatStock(
+                                    baseUnits = alloc.sellableQty,
+                                    unitsPerPack = line.product.unitsPerPack,
+                                    packName = line.product.packUnit,
+                                    baseUnitName = line.product.unit
+                                )
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(Icons.Outlined.WarningAmber, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        "Insufficient sellable stock! Available: ${alloc.sellableQty}" +
+                                        "Insufficient sellable stock! Available: $availDisplay" +
                                             if (alloc.expiredSkippedQty > 0L) " (${alloc.expiredSkippedQty} expired blocked)" else "",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.error
@@ -681,8 +699,15 @@ private fun NewDeliveryBuilderScreen(
                     val existingIdx = draftLines.indexOfFirst { it.product.id == matched.id && it.preferredBatchId == null }
                     if (existingIdx >= 0) {
                         val existing = draftLines[existingIdx]
-                        draftLines[existingIdx] = existing.copy(quantity = existing.quantity + 1L)
-                        viewModel.showMessage("Incremented ${matched.name} to ${existing.quantity + 1L} ${matched.unit}.")
+                        val newQty = existing.quantity + 1L
+                        draftLines[existingIdx] = existing.copy(quantity = newQty)
+                        val newDisplay = PackConverter.formatStock(
+                            baseUnits = newQty,
+                            unitsPerPack = matched.unitsPerPack,
+                            packName = matched.packUnit,
+                            baseUnitName = matched.unit
+                        )
+                        viewModel.showMessage("Incremented ${matched.name} to $newDisplay.")
                     } else {
                         draftLines.add(
                             BuilderLineDraft(
@@ -717,7 +742,8 @@ private fun AddDeliveryLineDialog(
     val now = System.currentTimeMillis()
     var selectedProduct by remember(products) { mutableStateOf(products.firstOrNull()) }
     var productExpanded by remember { mutableStateOf(false) }
-    var qtyText by remember { mutableStateOf("1") }
+    var usePackUnit by remember(selectedProduct?.id) { mutableStateOf(false) }
+    var qtyText by remember(selectedProduct?.id) { mutableStateOf("1") }
     var priceText by remember(selectedProduct) {
         mutableStateOf(selectedProduct?.let { MoneyMath.minorToEditableMajor(it.sellingPriceMinor) } ?: "0.00")
     }
@@ -735,6 +761,32 @@ private fun AddDeliveryLineDialog(
         }.sortedWith(compareBy<Batch> { it.expiryEpochMillis == 0L }.thenBy { it.expiryEpochMillis })
     }
     val totalSellable = sellableBatches.sumOf { it.remainingQty }
+
+    val hasPack = selectedProduct?.hasPackUnit() == true
+    val parsedEntry = remember(qtyText, usePackUnit, selectedProduct) {
+        val prod = selectedProduct ?: return@remember Result.failure(IllegalStateException("none"))
+        if (qtyText.isBlank()) {
+            Result.failure(IllegalArgumentException("blank"))
+        } else {
+            runCatching {
+                val whole = PackConverter.parseWholeNonNegativeLong(qtyText, allowBlankAsZero = false)
+                require(whole > 0L) { "zero" }
+                val base = if (prod.hasPackUnit() && usePackUnit) {
+                    PackConverter.toBaseUnits(packs = whole, looseUnits = 0L, unitsPerPack = prod.unitsPerPack)
+                } else {
+                    whole
+                }
+                whole to base
+            }
+        }
+    }
+    val validBaseQty = parsedEntry.getOrNull()?.second
+    val enteredCount = parsedEntry.getOrNull()?.first
+    val showQtyError = selectedProduct != null && qtyText.isNotEmpty() && parsedEntry.isFailure
+    val qtyErrorRes = when (parsedEntry.exceptionOrNull()) {
+        is ArithmeticException -> R.string.pack_quantity_overflow
+        else -> R.string.pack_positive_whole_required
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -768,18 +820,66 @@ private fun AddDeliveryLineDialog(
                         }
                     }
 
+                    val sellableFormatted = selectedProduct?.let { prod ->
+                        PackConverter.formatStock(
+                            baseUnits = totalSellable,
+                            unitsPerPack = prod.unitsPerPack,
+                            packName = prod.packUnit,
+                            baseUnitName = prod.unit
+                        )
+                    } ?: totalSellable.toString()
                     Text(
-                        "Sellable (unexpired) stock: $totalSellable ${selectedProduct?.unit ?: ""}",
+                        "Sellable (unexpired) stock: $sellableFormatted",
                         style = MaterialTheme.typography.labelMedium,
                         color = if (totalSellable > 0L) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error
                     )
 
+                    val prod = selectedProduct
+                    if (prod != null && hasPack) {
+                        Text(
+                            text = stringResource(R.string.pack_unit_selector_label),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        SingleChoiceSegmentedButtonRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("delivery_unit_selector")
+                        ) {
+                            SegmentedButton(
+                                selected = !usePackUnit,
+                                onClick = { usePackUnit = false },
+                                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)
+                            ) {
+                                Text(prod.unit, maxLines = 1)
+                            }
+                            SegmentedButton(
+                                selected = usePackUnit,
+                                onClick = { usePackUnit = true },
+                                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
+                            ) {
+                                Text("${prod.packUnit} (${prod.unitsPerPack})", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+
+                    val activeUnitLabel = when {
+                        prod == null -> ""
+                        hasPack && usePackUnit -> prod.packUnit
+                        else -> prod.unit
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = qtyText,
                             onValueChange = { qtyText = it },
-                            label = { Text("Quantity *") },
+                            label = {
+                                Text(
+                                    if (activeUnitLabel.isNotBlank()) "Qty ($activeUnitLabel) *" else "Quantity *"
+                                )
+                            },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
+                            isError = showQtyError,
                             modifier = Modifier.weight(1f).testTag("delivery_line_qty_input")
                         )
                         OutlinedTextField(
@@ -791,10 +891,40 @@ private fun AddDeliveryLineDialog(
                         )
                     }
 
+                    if (showQtyError) {
+                        Text(
+                            text = stringResource(qtyErrorRes),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.testTag("delivery_line_qty_error")
+                        )
+                    } else if (prod != null && hasPack && usePackUnit && enteredCount != null && validBaseQty != null) {
+                        Text(
+                            text = stringResource(
+                                R.string.pack_live_preview,
+                                enteredCount,
+                                PackConverter.pluralizeUnit(enteredCount, prod.packUnit),
+                                validBaseQty,
+                                PackConverter.pluralizeUnit(validBaseQty, prod.unit)
+                            ),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.testTag("delivery_line_pack_preview")
+                        )
+                    }
+
                     OutlinedTextField(
                         value = priceText,
                         onValueChange = { priceText = it },
-                        label = { Text("Unit Price ($currencySymbol)") },
+                        label = {
+                            Text(
+                                if (prod != null && hasPack) {
+                                    stringResource(R.string.pack_delivery_price_hint, currencySymbol, prod.unit)
+                                } else {
+                                    "Unit Price ($currencySymbol)"
+                                }
+                            )
+                        },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -802,7 +932,12 @@ private fun AddDeliveryLineDialog(
                     if (canOverrideBatch && sellableBatches.isNotEmpty()) {
                         ExposedDropdownMenuBox(expanded = batchExpanded, onExpandedChange = { batchExpanded = it }) {
                             val selectedBatchLabel = preferredBatchId?.let { id ->
-                                sellableBatches.firstOrNull { it.id == id }?.let { "${it.batchNumber} (${it.remainingQty} left)" }
+                                sellableBatches.firstOrNull { it.id == id }?.let { b ->
+                                    val remText = prod?.let {
+                                        PackConverter.formatStock(b.remainingQty, it.unitsPerPack, it.packUnit, it.unit)
+                                    } ?: b.remainingQty.toString()
+                                    "${b.batchNumber} ($remText left)"
+                                }
                             } ?: "Auto FEFO (Earliest Expiry First)"
                             OutlinedTextField(
                                 value = selectedBatchLabel,
@@ -819,8 +954,11 @@ private fun AddDeliveryLineDialog(
                                 )
                                 sellableBatches.forEach { b ->
                                     val exp = if (b.expiryEpochMillis > 0L) PdfDocumentGenerator.formatDate(b.expiryEpochMillis) else "No expiry"
+                                    val remText = prod?.let {
+                                        PackConverter.formatStock(b.remainingQty, it.unitsPerPack, it.packUnit, it.unit)
+                                    } ?: b.remainingQty.toString()
                                     DropdownMenuItem(
-                                        text = { Text("${b.batchNumber} • ${b.remainingQty} avail • Exp $exp") },
+                                        text = { Text("${b.batchNumber} • $remText avail • Exp $exp") },
                                         onClick = { preferredBatchId = b.id; batchExpanded = false }
                                     )
                                 }
@@ -834,14 +972,14 @@ private fun AddDeliveryLineDialog(
             Button(
                 onClick = {
                     val prod = selectedProduct ?: return@Button
-                    val qty = qtyText.trim().toLongOrNull() ?: 0L
+                    val qty = validBaseQty ?: return@Button
                     val price = MoneyMath.parseMajorToMinor(priceText) ?: prod.sellingPriceMinor
                     val disc = MoneyMath.parsePercentToBps(discountText) ?: 0
                     if (qty > 0L) {
                         onAdd(BuilderLineDraft(product = prod, quantity = qty, unitPriceMinor = price, discountBps = disc, preferredBatchId = preferredBatchId))
                     }
                 },
-                enabled = selectedProduct != null && (qtyText.trim().toLongOrNull() ?: 0L) > 0L,
+                enabled = selectedProduct != null && (validBaseQty ?: 0L) > 0L,
                 modifier = Modifier.testTag("confirm_add_delivery_line")
             ) {
                 Text("Add Line")
@@ -963,6 +1101,13 @@ private fun DeliveryDetailSubScreen(
         item { SectionHeader(title = "Delivered Items & Batches (${delivery.items.size})") }
 
         items(delivery.items) { line ->
+            val lineProduct = data.products.firstOrNull { it.id == line.productId }
+            val qtyDisplay = PackConverter.formatStock(
+                baseUnits = line.quantity,
+                unitsPerPack = lineProduct?.unitsPerPack ?: 0L,
+                packName = lineProduct?.packUnit ?: "",
+                baseUnitName = line.unit
+            )
             StockCard(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(14.dp),
@@ -971,7 +1116,7 @@ private fun DeliveryDetailSubScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(line.productName, style = MaterialTheme.typography.titleSmall)
-                        MonoCodeText("Batch ${line.batchNumber} • Qty ${line.quantity} ${line.unit} • Tax ${line.taxCategory} (${MoneyMath.formatBpsAsPercent(line.taxRateBps.toInt())})")
+                        MonoCodeText("Batch ${line.batchNumber} • Qty $qtyDisplay • Tax ${line.taxCategory} (${MoneyMath.formatBpsAsPercent(line.taxRateBps.toInt())})")
                         Text(
                             "Price ${MoneyMath.formatMinor(line.unitPriceMinor, sym)}" +
                                 if (line.discountBps > 0L) " • Disc ${MoneyMath.formatBpsAsPercent(line.discountBps.toInt())}" else "",

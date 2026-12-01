@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.Batch
 import com.example.data.Product
+import com.example.domain.PackConverter
 import com.example.domain.PdfDocumentGenerator
 import com.example.domain.ShortagePlanResult
 import com.example.domain.StockCountCalculator
@@ -77,6 +78,7 @@ import com.example.ui.components.MonoCodeText
 import com.example.ui.components.SearchInputBar
 import com.example.ui.components.StatusPill
 import com.example.ui.components.StockCard
+import kotlin.math.abs
 
 @Composable
 fun StockCountScreen(
@@ -262,8 +264,18 @@ private fun StockCountEntryStep(
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(prod.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     MonoCodeText(prod.sku + if (prod.barcode.isNotBlank()) " • ${prod.barcode}" else "")
+                                    val systemFormatted = PackConverter.formatStock(
+                                        baseUnits = prod.currentStock,
+                                        unitsPerPack = prod.unitsPerPack,
+                                        packName = prod.packUnit,
+                                        baseUnitName = prod.unit
+                                    )
                                     Text(
-                                        text = stringResource(R.string.stock_count_system_qty, prod.currentStock, prod.unit),
+                                        text = if (prod.hasPackUnit()) {
+                                            "${stringResource(R.string.stock_count_system_qty, prod.currentStock, prod.unit)} ($systemFormatted)"
+                                        } else {
+                                            stringResource(R.string.stock_count_system_qty, prod.currentStock, prod.unit)
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -332,6 +344,18 @@ private fun StockCountEntryStep(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                if (prod.hasPackUnit()) {
+                                    Text(
+                                        text = PackConverter.formatStock(
+                                            baseUnits = countedQty,
+                                            unitsPerPack = prod.unitsPerPack,
+                                            packName = prod.packUnit,
+                                            baseUnitName = prod.unit
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
                             }
                             Spacer(modifier = Modifier.width(8.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -424,10 +448,44 @@ private fun StockCountQuantityDialog(
     onSave: (Long) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val hasPack = product.hasPackUnit()
+    val initialSplit = remember(product.id, existingQty) {
+        if (hasPack && existingQty != null) {
+            PackConverter.splitForDisplay(existingQty, product.unitsPerPack)
+        } else null
+    }
+
     var qtyText by remember(product.id, existingQty) {
         mutableStateOf(existingQty?.toString() ?: "")
     }
+    var packsText by remember(product.id, existingQty) {
+        mutableStateOf(initialSplit?.packs?.toString() ?: "")
+    }
+    var looseText by remember(product.id, existingQty) {
+        mutableStateOf(initialSplit?.remainder?.toString() ?: "")
+    }
     var showError by remember { mutableStateOf(false) }
+
+    val parsedPackResult = remember(hasPack, packsText, looseText, product.unitsPerPack) {
+        if (!hasPack) {
+            Result.failure(IllegalStateException("no_pack"))
+        } else if (packsText.isBlank() && looseText.isBlank()) {
+            Result.failure(IllegalArgumentException("blank"))
+        } else {
+            runCatching {
+                PackConverter.toBaseUnits(
+                    packsInput = packsText,
+                    looseUnitsInput = looseText,
+                    unitsPerPack = product.unitsPerPack
+                )
+            }
+        }
+    }
+    val packTotalBase = parsedPackResult.getOrNull()
+    val packInputError = hasPack &&
+        (showError || packsText.isNotEmpty() || looseText.isNotEmpty()) &&
+        parsedPackResult.isFailure &&
+        !(packsText.isBlank() && looseText.isBlank() && !showError)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -436,38 +494,125 @@ private fun StockCountQuantityDialog(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(product.name, style = MaterialTheme.typography.titleMedium)
                 MonoCodeText(product.sku)
+                val systemBreakdown = if (hasPack) {
+                    PackConverter.formatStock(
+                        baseUnits = product.currentStock,
+                        unitsPerPack = product.unitsPerPack,
+                        packName = product.packUnit,
+                        baseUnitName = product.unit
+                    )
+                } else null
                 Text(
-                    text = stringResource(R.string.stock_count_current_system_info, product.currentStock, product.unit),
+                    text = if (systemBreakdown != null) {
+                        "${stringResource(R.string.stock_count_current_system_info, product.currentStock, product.unit)} ($systemBreakdown)"
+                    } else {
+                        stringResource(R.string.stock_count_current_system_info, product.currentStock, product.unit)
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                OutlinedTextField(
-                    value = qtyText,
-                    onValueChange = { input ->
-                        qtyText = input.filter { it.isDigit() }
-                        showError = false
-                    },
-                    label = { Text(stringResource(R.string.stock_count_counted_qty_label, product.unit)) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    isError = showError,
-                    supportingText = if (showError) {
-                        { Text(stringResource(R.string.stock_count_qty_invalid)) }
-                    } else null,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("stock_count_qty_input")
-                )
+
+                if (hasPack) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = packsText,
+                            onValueChange = { input ->
+                                packsText = input
+                                showError = false
+                            },
+                            label = { Text(stringResource(R.string.pack_input_packs_label, product.packUnit)) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            isError = packInputError,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("stock_count_packs_input")
+                        )
+                        OutlinedTextField(
+                            value = looseText,
+                            onValueChange = { input ->
+                                looseText = input
+                                showError = false
+                            },
+                            label = { Text(stringResource(R.string.pack_input_loose_label, product.unit)) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            isError = packInputError,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("stock_count_loose_input")
+                        )
+                    }
+                    if (packInputError) {
+                        val errRes = when (parsedPackResult.exceptionOrNull()) {
+                            is ArithmeticException -> R.string.pack_quantity_overflow
+                            else -> R.string.stock_count_pack_qty_invalid
+                        }
+                        Text(
+                            text = stringResource(errRes),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.testTag("stock_count_pack_error")
+                        )
+                    } else if (packTotalBase != null) {
+                        val breakdown = PackConverter.formatStock(
+                            baseUnits = packTotalBase,
+                            unitsPerPack = product.unitsPerPack,
+                            packName = product.packUnit,
+                            baseUnitName = product.unit
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.stock_count_pack_total_preview,
+                                packTotalBase,
+                                PackConverter.pluralizeUnit(packTotalBase, product.unit),
+                                breakdown
+                            ),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.testTag("stock_count_pack_preview")
+                        )
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = qtyText,
+                        onValueChange = { input ->
+                            qtyText = input
+                            showError = false
+                        },
+                        label = { Text(stringResource(R.string.stock_count_counted_qty_label, product.unit)) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        isError = showError,
+                        supportingText = if (showError) {
+                            { Text(stringResource(R.string.stock_count_qty_invalid)) }
+                        } else null,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("stock_count_qty_input")
+                    )
+                }
             }
         },
         confirmButton = {
             Button(
                 onClick = {
-                    val parsed = qtyText.trim().toLongOrNull()
-                    if (parsed == null || parsed < 0L) {
-                        showError = true
+                    if (hasPack) {
+                        val total = packTotalBase
+                        if (total == null || total < 0L) {
+                            showError = true
+                        } else {
+                            onSave(total)
+                        }
                     } else {
-                        onSave(parsed)
+                        val parsed = runCatching {
+                            PackConverter.parseWholeNonNegativeLong(qtyText, allowBlankAsZero = false)
+                        }.getOrNull()
+                        if (parsed == null || parsed < 0L) {
+                            showError = true
+                        } else {
+                            onSave(parsed)
+                        }
                     }
                 },
                 modifier = Modifier.testTag("stock_count_save_qty_btn")
@@ -659,9 +804,11 @@ private fun StockCountReviewStep(
                 contentPadding = PaddingValues(bottom = 12.dp)
             ) {
                 items(reviewLines, key = { it.productId }) { line ->
+                    val product = data.products.firstOrNull { it.id == line.productId }
                     val productBatches = data.batches.filter { it.productId == line.productId }
                     StockCountReviewLineCard(
                         line = line,
+                        product = product,
                         productBatches = productBatches,
                         selectedSurplusBatchId = state.surplusTargetBatchIds[line.productId],
                         status = state.lineStatuses[line.productId],
@@ -767,6 +914,7 @@ private fun StockCountReviewStep(
 @Composable
 private fun StockCountReviewLineCard(
     line: StockCountDiffLine,
+    product: Product?,
     productBatches: List<Batch>,
     selectedSurplusBatchId: String?,
     status: StockCountPostStatus?,
@@ -776,6 +924,17 @@ private fun StockCountReviewLineCard(
     val isShortage = line.kind == StockCountDiffKind.SHORTAGE
     val diffColor = if (isShortage) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary
     val diffText = if (isShortage) "${line.difference} ${line.unit}" else "+${line.difference} ${line.unit}"
+    val hasPack = product?.hasPackUnit() == true
+    val diffPackBreakdown = if (hasPack && product != null) {
+        val sign = if (isShortage) "-" else "+"
+        val formattedAbs = PackConverter.formatStock(
+            baseUnits = abs(line.difference),
+            unitsPerPack = product.unitsPerPack,
+            packName = product.packUnit,
+            baseUnitName = product.unit
+        )
+        "$sign$formattedAbs"
+    } else null
     val isPosted = status == StockCountPostStatus.Posted
 
     StockCard(
@@ -809,6 +968,13 @@ private fun StockCountReviewLineCard(
                         fontWeight = FontWeight.Bold,
                         color = diffColor
                     )
+                    if (diffPackBreakdown != null) {
+                        Text(
+                            text = diffPackBreakdown,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = diffColor
+                        )
+                    }
                     Text(
                         text = stringResource(
                             if (isShortage) R.string.stock_count_diff_shortage else R.string.stock_count_diff_surplus
@@ -823,16 +989,45 @@ private fun StockCountReviewLineCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = stringResource(R.string.stock_count_system_qty, line.systemQty, line.unit),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = stringResource(R.string.stock_count_counted_qty, line.countedQty, line.unit),
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.Medium
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.stock_count_system_qty, line.systemQty, line.unit),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (hasPack && product != null) {
+                        Text(
+                            text = PackConverter.formatStock(
+                                baseUnits = line.systemQty,
+                                unitsPerPack = product.unitsPerPack,
+                                packName = product.packUnit,
+                                baseUnitName = product.unit
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = stringResource(R.string.stock_count_counted_qty, line.countedQty, line.unit),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium
+                    )
+                    if (hasPack && product != null) {
+                        Text(
+                            text = PackConverter.formatStock(
+                                baseUnits = line.countedQty,
+                                unitsPerPack = product.unitsPerPack,
+                                packName = product.packUnit,
+                                baseUnitName = product.unit
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
 
             if (!isPosted) {

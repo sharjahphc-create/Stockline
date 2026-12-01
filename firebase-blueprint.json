@@ -121,6 +121,8 @@
         "description": { "type": "string" },
         "category": { "type": "string" },
         "unit": { "type": "string" },
+        "packUnit": { "type": "string" },
+        "unitsPerPack": { "type": "integer" },
         "purchaseCostMinor": { "type": "integer" },
         "sellingPriceMinor": { "type": "integer" },
         "minStockLevel": { "type": "integer" },

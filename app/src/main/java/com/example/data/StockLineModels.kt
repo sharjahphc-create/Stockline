@@ -157,6 +157,8 @@ data class Product(
     val description: String = "",
     val category: String = "",
     val unit: String = "case",
+    val packUnit: String = "",
+    val unitsPerPack: Long = 0L,
     val purchaseCostMinor: Long = 0L,
     val sellingPriceMinor: Long = 0L,
     val minStockLevel: Long = 10L,
@@ -171,12 +173,71 @@ data class Product(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
+    fun hasPackUnit(): Boolean =
+        packUnit.trim().isNotEmpty() &&
+            packUnit.trim().length <= 30 &&
+            unitsPerPack in 2L..10_000L
+
+    fun toMap(): Map<String, Any> = mapOf(
+        "businessId" to businessId,
+        "sku" to sku,
+        "barcode" to barcode,
+        "name" to name,
+        "description" to description,
+        "category" to category,
+        "unit" to unit,
+        "packUnit" to packUnit,
+        "unitsPerPack" to unitsPerPack,
+        "purchaseCostMinor" to purchaseCostMinor,
+        "sellingPriceMinor" to sellingPriceMinor,
+        "minStockLevel" to minStockLevel,
+        "currentStock" to currentStock,
+        "lastMovementId" to lastMovementId,
+        "taxCategory" to taxCategory,
+        "customTaxRateBps" to customTaxRateBps,
+        "taxExempt" to taxExempt,
+        "imageUrl" to imageUrl,
+        "archived" to archived,
+        "createdByUid" to createdByUid
+    )
+
     fun parsedTaxCategory(): com.example.domain.TaxCategory {
         val raw = com.example.domain.TaxCategory.fromRaw(taxCategory)
         return if (taxExempt && raw == com.example.domain.TaxCategory.STANDARD) {
             com.example.domain.TaxCategory.EXEMPT
         } else {
             raw
+        }
+    }
+
+    companion object {
+        fun fromMap(id: String = "", map: Map<String, Any?>): Product {
+            val rawPackUnit = (map["packUnit"] as? String)?.trim().orEmpty().take(30)
+            val rawUnitsPerPack = (map["unitsPerPack"] as? Number)?.toLong() ?: 0L
+            val validPack = rawPackUnit.isNotEmpty() && rawUnitsPerPack in 2L..10_000L
+            return Product(
+                id = id.ifBlank { (map["id"] as? String).orEmpty() },
+                businessId = (map["businessId"] as? String).orEmpty(),
+                sku = (map["sku"] as? String).orEmpty(),
+                barcode = (map["barcode"] as? String).orEmpty(),
+                name = (map["name"] as? String).orEmpty(),
+                description = (map["description"] as? String).orEmpty(),
+                category = (map["category"] as? String).orEmpty(),
+                unit = (map["unit"] as? String)?.takeIf { it.isNotBlank() } ?: "case",
+                packUnit = if (validPack) rawPackUnit else "",
+                unitsPerPack = if (validPack) rawUnitsPerPack else 0L,
+                purchaseCostMinor = (map["purchaseCostMinor"] as? Number)?.toLong() ?: 0L,
+                sellingPriceMinor = (map["sellingPriceMinor"] as? Number)?.toLong() ?: 0L,
+                minStockLevel = (map["minStockLevel"] as? Number)?.toLong() ?: 10L,
+                currentStock = (map["currentStock"] as? Number)?.toLong() ?: 0L,
+                lastMovementId = (map["lastMovementId"] as? String).orEmpty(),
+                taxCategory = (map["taxCategory"] as? String)?.takeIf { it.isNotBlank() } ?: "STANDARD",
+                customTaxRateBps = (map["customTaxRateBps"] as? Number)?.toLong() ?: 0L,
+                taxExempt = (map["taxExempt"] as? Boolean) ?: false,
+                imageUrl = (map["imageUrl"] as? String).orEmpty(),
+                archived = (map["archived"] as? Boolean) ?: false,
+                createdByUid = (map["createdByUid"] as? String).orEmpty()
+            )
         }
     }
 }

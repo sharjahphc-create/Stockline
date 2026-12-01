@@ -156,6 +156,15 @@ async function executeAdminRestore(adminDb, { callerUid, businessId, envelopeJso
       const ref = docId ? bizRef.collection(col).doc(String(docId)) : bizRef.collection(col).doc();
       const cleanDoc = stripSecretFields(item);
       cleanDoc.businessId = businessId;
+      if (col === "products") {
+        const rawPackUnit = typeof cleanDoc.packUnit === "string" ? cleanDoc.packUnit.trim().slice(0, 30) : "";
+        const rawUnits = typeof cleanDoc.unitsPerPack === "number" && Number.isInteger(cleanDoc.unitsPerPack)
+          ? cleanDoc.unitsPerPack
+          : 0;
+        const validPair = rawPackUnit.length >= 1 && rawUnits >= 2 && rawUnits <= 10000;
+        cleanDoc.packUnit = validPair ? rawPackUnit : "";
+        cleanDoc.unitsPerPack = validPair ? rawUnits : 0;
+      }
       batch.set(ref, cleanDoc);
       ops++;
       restoredCount++;
@@ -202,7 +211,7 @@ test("FIX 4 E2E Restore: backup -> mutate -> restore -> compare all 14 collectio
     });
 
     const fixtures = {
-      products: [{ _docId: "p1", name: "Spring Water", sku: "BEV-1", currentStock: 50, taxCategory: "STANDARD", passwordHash: "should_never_restore" }],
+      products: [{ _docId: "p1", name: "Spring Water", sku: "BEV-1", packUnit: "Pack", unitsPerPack: 24, currentStock: 50, taxCategory: "STANDARD", passwordHash: "should_never_restore" }],
       batches: [{ _docId: "b1", productId: "p1", batchNumber: "WTR-01", remainingQty: 50 }],
       stock_movements: [{ _docId: "m1", productId: "p1", movementType: "RECEIVE", quantityDelta: 50, balanceAfter: 50 }],
       customers: [{ _docId: "c1", name: "Al Barsha Mart", outstandingBalanceMinor: 21000 }],
@@ -281,6 +290,8 @@ test("FIX 4 E2E Restore: backup -> mutate -> restore -> compare all 14 collectio
 
     const restoredProd = (await bizRef.collection("products").doc("p1").get()).data();
     assert.equal(restoredProd.name, "Spring Water");
+    assert.equal(restoredProd.packUnit, "Pack");
+    assert.equal(restoredProd.unitsPerPack, 24);
     assert.equal(restoredProd.currentStock, 50);
     assert.equal(restoredProd.passwordHash, undefined, "Secret passwordHash must never be restored");
 

@@ -187,6 +187,15 @@ export const restoreBusinessBackup = onCall<RestoreRequest>(
         const ref = docId ? bizRef.collection(col).doc(docId) : bizRef.collection(col).doc();
         const cleanDoc = stripSecretFields(item);
         cleanDoc.businessId = businessId;
+        if (col === "products") {
+          const rawPackUnit = typeof cleanDoc.packUnit === "string" ? cleanDoc.packUnit.trim().slice(0, 30) : "";
+          const rawUnits = typeof cleanDoc.unitsPerPack === "number" && Number.isInteger(cleanDoc.unitsPerPack)
+            ? cleanDoc.unitsPerPack
+            : 0;
+          const validPair = rawPackUnit.length >= 1 && rawUnits >= 2 && rawUnits <= 10000;
+          cleanDoc.packUnit = validPair ? rawPackUnit : "";
+          cleanDoc.unitsPerPack = validPair ? rawUnits : 0;
+        }
         batch.set(ref, cleanDoc);
         opCount++;
         restoredCount++;

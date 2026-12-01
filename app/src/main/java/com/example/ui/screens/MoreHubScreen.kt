@@ -74,6 +74,8 @@ import com.example.domain.SpreadsheetExporter
 import com.example.ui.StockLineViewModel
 import com.example.ui.WorkspaceData
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.ExpiryDateHelper
+import com.example.ui.components.ExpiryDatePickerField
 import com.example.ui.components.KpiMetricCard
 import com.example.ui.components.MoneyText
 import com.example.ui.components.MonoCodeText
@@ -620,6 +622,7 @@ private fun SuppliersSubScreen(
             supplier = sup,
             products = data.products.filter { !it.archived },
             currencySymbol = sym,
+            dateFormat = business.dateFormat,
             busy = busy,
             onDismiss = { poSupplier = null },
             onSave = { line, receiveNow, paidMinor, notes ->
@@ -644,6 +647,7 @@ private fun CreatePurchaseOrderDialog(
     supplier: Supplier,
     products: List<Product>,
     currencySymbol: String,
+    dateFormat: String,
     busy: Boolean,
     onDismiss: () -> Unit,
     onSave: (PurchaseOrderLineInput, Boolean, Long, String) -> Unit
@@ -653,7 +657,7 @@ private fun CreatePurchaseOrderDialog(
     var qtyText by remember { mutableStateOf("20") }
     var costText by remember(selectedProduct) { mutableStateOf(selectedProduct?.let { MoneyMath.minorToEditableMajor(it.purchaseCostMinor) } ?: "0.00") }
     var batchNum by remember { mutableStateOf("PO-B${(System.currentTimeMillis() / 1000) % 10000}") }
-    var expiryDaysText by remember { mutableStateOf("90") }
+    var expiryEpochMillis by remember { mutableStateOf(ExpiryDateHelper.daysFromTodayEpoch(90)) }
     var receiveNow by remember { mutableStateOf(true) }
     var paidText by remember { mutableStateOf("0") }
     var notes by remember { mutableStateOf("") }
@@ -687,7 +691,13 @@ private fun CreatePurchaseOrderDialog(
                     OutlinedTextField(value = costText, onValueChange = { costText = it }, label = { Text("Cost ($currencySymbol)") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
                 OutlinedTextField(value = batchNum, onValueChange = { batchNum = it }, label = { Text("Batch #") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = expiryDaysText, onValueChange = { expiryDaysText = it }, label = { Text("Shelf Life Days (0 = non-expiring)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                ExpiryDatePickerField(
+                    expiryEpochMillis = expiryEpochMillis,
+                    onExpiryEpochMillisChange = { expiryEpochMillis = it },
+                    dateFormat = dateFormat,
+                    allowPastDates = false,
+                    testTagPrefix = "po_expiry_date"
+                )
                 OutlinedTextField(value = paidText, onValueChange = { paidText = it }, label = { Text("Supplier Payment Made ($currencySymbol)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Receive stock into batch now", style = MaterialTheme.typography.bodySmall)
@@ -702,11 +712,9 @@ private fun CreatePurchaseOrderDialog(
                     val p = selectedProduct ?: return@Button
                     val qty = qtyText.trim().toLongOrNull() ?: 0L
                     val cost = MoneyMath.parseMajorToMinor(costText) ?: p.purchaseCostMinor
-                    val days = expiryDaysText.trim().toLongOrNull() ?: 0L
-                    val expMillis = if (days > 0L) System.currentTimeMillis() + days * 86_400_000L else 0L
                     val paid = MoneyMath.parseMajorToMinor(paidText) ?: 0L
                     if (qty > 0L) {
-                        onSave(PurchaseOrderLineInput(p, qty, cost, batchNum, expMillis), receiveNow, paid, notes)
+                        onSave(PurchaseOrderLineInput(p, qty, cost, batchNum, expiryEpochMillis), receiveNow, paid, notes)
                     }
                 },
                 enabled = !busy && selectedProduct != null && (qtyText.trim().toLongOrNull() ?: 0L) > 0L

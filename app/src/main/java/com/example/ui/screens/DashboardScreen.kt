@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.domain.FefoAllocator
 import com.example.domain.MoneyMath
+import com.example.domain.PackConverter
 import com.example.domain.PdfDocumentGenerator
 import com.example.ui.WorkspaceData
 import com.example.ui.components.CloudSyncStatusBadge
@@ -334,13 +335,20 @@ fun DashboardScreen(
                             Text("Low Stock (${lowStockProducts.size} SKUs)", style = MaterialTheme.typography.titleSmall)
                         }
                         lowStockProducts.take(4).forEach { prod ->
+                            val formattedCurrent = PackConverter.formatStock(
+                                baseUnits = prod.currentStock,
+                                unitsPerPack = prod.unitsPerPack,
+                                packName = prod.packUnit,
+                                baseUnitName = prod.unit
+                            )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(prod.name, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                MonoCodeText("${prod.currentStock} / min ${prod.minStockLevel} ${prod.unit}", color = MaterialTheme.colorScheme.tertiary)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                MonoCodeText("$formattedCurrent / min ${prod.minStockLevel}", color = MaterialTheme.colorScheme.tertiary)
                             }
                         }
                     }

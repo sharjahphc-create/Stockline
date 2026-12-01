@@ -1,5 +1,6 @@
 package com.example.data
 
+import com.example.domain.PackConverter
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -85,7 +86,9 @@ class InventoryRepository(
         taxExempt: Boolean,
         actorRole: MemberRole,
         taxCategory: String = if (taxExempt) "EXEMPT" else "STANDARD",
-        customTaxRateBps: Long = 0L
+        customTaxRateBps: Long = 0L,
+        packUnit: String = "",
+        unitsPerPack: Long = 0L
     ): Result<String> {
         val ref = db.collection("businesses").document(businessId).collection("products").document()
         return try {
@@ -93,6 +96,8 @@ class InventoryRepository(
             require(sku.trim().isNotEmpty()) { "SKU is required." }
             require(name.trim().isNotEmpty()) { "Product name is required." }
             require(purchaseCostMinor >= 0L && sellingPriceMinor >= 0L) { "Prices cannot be negative." }
+            val cleanPackUnit = packUnit.trim()
+            PackConverter.validatePackConfig(cleanPackUnit, unitsPerPack)
             val resolvedCategory = taxCategory.trim().uppercase().ifBlank { if (taxExempt) "EXEMPT" else "STANDARD" }
             val nowTs = FieldValue.serverTimestamp()
             val payload = mapOf(
@@ -103,6 +108,8 @@ class InventoryRepository(
                 "description" to description.trim().take(500),
                 "category" to category.trim().ifBlank { "General" }.take(80),
                 "unit" to unit.trim().ifBlank { "case" }.take(24),
+                "packUnit" to cleanPackUnit,
+                "unitsPerPack" to unitsPerPack,
                 "purchaseCostMinor" to purchaseCostMinor,
                 "sellingPriceMinor" to sellingPriceMinor,
                 "minStockLevel" to minStockLevel.coerceAtLeast(0L),
@@ -158,12 +165,16 @@ class InventoryRepository(
         archived: Boolean,
         actorRole: MemberRole,
         taxCategory: String = if (taxExempt) "EXEMPT" else "STANDARD",
-        customTaxRateBps: Long = 0L
+        customTaxRateBps: Long = 0L,
+        packUnit: String = product.packUnit,
+        unitsPerPack: Long = product.unitsPerPack
     ): Result<Unit> {
         val ref = db.collection("businesses").document(businessId).collection("products").document(product.id)
         return try {
             val uid = requireUserId()
             require(sku.trim().isNotEmpty() && name.trim().isNotEmpty()) { "SKU and Name are required." }
+            val cleanPackUnit = packUnit.trim()
+            PackConverter.validatePackConfig(cleanPackUnit, unitsPerPack)
             val resolvedCategory = taxCategory.trim().uppercase().ifBlank { if (taxExempt) "EXEMPT" else "STANDARD" }
             val nowTs = FieldValue.serverTimestamp()
             val updates = mapOf(
@@ -173,6 +184,8 @@ class InventoryRepository(
                 "description" to description.trim().take(500),
                 "category" to category.trim().ifBlank { "General" }.take(80),
                 "unit" to unit.trim().ifBlank { "case" }.take(24),
+                "packUnit" to cleanPackUnit,
+                "unitsPerPack" to unitsPerPack,
                 "purchaseCostMinor" to purchaseCostMinor.coerceAtLeast(0L),
                 "sellingPriceMinor" to sellingPriceMinor.coerceAtLeast(0L),
                 "minStockLevel" to minStockLevel.coerceAtLeast(0L),

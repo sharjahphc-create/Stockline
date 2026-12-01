@@ -676,3 +676,92 @@ test("FIX 6: Multi-invoice payment creates immutable payment_allocations and upd
   );
 });
 
+test("Product packUnit & unitsPerPack rules: valid pairs, both-or-neither, ranges, length, and RBAC", async () => {
+  await seedTenantFixtures();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  const userDb = testEnv.authenticatedContext(USER_UID).firestore();
+  const now = pastDate();
+
+  // Valid empty/0 pair (omitted or explicit) succeeds for Admin
+  await assertSucceeds(
+    adminDb.collection("businesses").doc(BIZ_A).collection("products").doc("prod_pack_none").set({
+      ...makeProductPayload(BIZ_A, ADMIN_UID, 0),
+      packUnit: "",
+      unitsPerPack: 0,
+    })
+  );
+
+  // Valid populated pair (Pack / 12) succeeds for Admin
+  await assertSucceeds(
+    adminDb.collection("businesses").doc(BIZ_A).collection("products").doc("prod_pack_ok").set({
+      ...makeProductPayload(BIZ_A, ADMIN_UID, 0),
+      packUnit: "Pack",
+      unitsPerPack: 12,
+    })
+  );
+
+  // Admin can update packUnit & unitsPerPack on an existing product without modifying currentStock
+  await assertSucceeds(
+    adminDb.collection("businesses").doc(BIZ_A).collection("products").doc("prod_pack_ok").update({
+      packUnit: "Carton",
+      unitsPerPack: 24,
+      updatedAt: now,
+    })
+  );
+
+  // USER still cannot create or update pack settings
+  await assertFails(
+    userDb.collection("businesses").doc(BIZ_A).collection("products").doc("prod_pack_user").set({
+      ...makeProductPayload(BIZ_A, USER_UID, 0),
+      packUnit: "Pack",
+      unitsPerPack: 12,
+    })
+  );
+  await assertFails(
+    userDb.collection("businesses").doc(BIZ_A).collection("products").doc("prod_pack_ok").update({
+      packUnit: "Box",
+      unitsPerPack: 6,
+      updatedAt: now,
+    })
+  );
+
+  // Both-or-neither: packUnit set with unitsPerPack == 0 fails
+  await assertFails(
+    adminDb.collection("businesses").doc(BIZ_A).collection("products").doc("prod_half_1").set({
+      ...makeProductPayload(BIZ_A, ADMIN_UID, 0),
+      packUnit: "Pack",
+      unitsPerPack: 0,
+    })
+  );
+
+  // Both-or-neither: empty packUnit with unitsPerPack == 12 fails
+  await assertFails(
+    adminDb.collection("businesses").doc(BIZ_A).collection("products").doc("prod_half_2").set({
+      ...makeProductPayload(BIZ_A, ADMIN_UID, 0),
+      packUnit: "",
+      unitsPerPack: 12,
+    })
+  );
+
+  // Out-of-range unitsPerPack (1, -5, 10001) fails
+  for (const badUnits of [1, -5, 10001]) {
+    await assertFails(
+      adminDb.collection("businesses").doc(BIZ_A).collection("products").doc(`prod_bad_units_${badUnits}`).set({
+        ...makeProductPayload(BIZ_A, ADMIN_UID, 0),
+        packUnit: "Pack",
+        unitsPerPack: badUnits,
+      })
+    );
+  }
+
+  // Over-length packUnit (>30 chars) fails
+  await assertFails(
+    adminDb.collection("businesses").doc(BIZ_A).collection("products").doc("prod_long_pack").set({
+      ...makeProductPayload(BIZ_A, ADMIN_UID, 0),
+      packUnit: "A".repeat(31),
+      unitsPerPack: 10,
+    })
+  );
+});
+
+

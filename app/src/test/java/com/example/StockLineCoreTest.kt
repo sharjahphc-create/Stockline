@@ -11,21 +11,28 @@ import com.example.domain.FefoAllocationResult
 import com.example.domain.FefoAllocator
 import com.example.domain.MoneyMath
 import com.example.domain.OpenInvoiceCandidate
+import com.example.domain.PackConverter
+import com.example.domain.PackSplit
 import com.example.domain.PaymentAllocator
+import com.example.domain.PdfDocumentGenerator
 import com.example.domain.ShortagePlanResult
 import com.example.domain.SpreadsheetExporter
 import com.example.domain.StockCountCalculator
 import com.example.domain.StockCountDiffKind
 import com.example.domain.StockReconciler
 import com.example.domain.TaxCategory
+import com.example.ui.components.ExpiryDateHelper
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.net.UnknownHostException
+import java.util.Calendar
+import java.util.TimeZone
 import java.util.zip.ZipInputStream
 
 class StockLineCoreTest {
@@ -397,5 +404,318 @@ class StockLineCoreTest {
         val info = insufficient as ShortagePlanResult.InsufficientBatchStock
         assertEquals(25L, info.requestedShortage)
         assertEquals(23L, info.availableInBatches)
+    }
+
+    @Test
+    fun packConverter_convertsSplitsAndFormats_exactRemainderZeroNoPackAndPlural() {
+        // Exact packs
+        assertEquals(60L, PackConverter.toBaseUnits(packs = 5L, looseUnits = 0L, unitsPerPack = 12L))
+        assertEquals(PackSplit(packs = 5L, remainder = 0L), PackConverter.splitForDisplay(60L, 12L))
+        assertEquals("5 Packs (60 total)", PackConverter.formatStock(60L, 12L, "Pack", "Bottle"))
+
+        // Packs plus remainder
+        assertEquals(63L, PackConverter.toBaseUnits(packs = 5L, looseUnits = 3L, unitsPerPack = 12L))
+        assertEquals(PackSplit(packs = 5L, remainder = 3L), PackConverter.splitForDisplay(63L, 12L))
+        assertEquals("5 Packs + 3 Bottles (63 total)", PackConverter.formatStock(63L, 12L, "Pack", "Bottle"))
+
+        // Singular vs plural
+        assertEquals("1 Pack + 1 Bottle (13 total)", PackConverter.formatStock(13L, 12L, "Pack", "Bottle"))
+        assertEquals("1 Pack (12 total)", PackConverter.formatStock(12L, 12L, "Pack", "Bottle"))
+        assertEquals("1 Bottle", PackConverter.formatStock(1L, 12L, "Pack", "Bottle"))
+        assertEquals("2 Boxes + 1 Case (25 total)", PackConverter.formatStock(25L, 12L, "Box", "Case"))
+
+        // Zero stock
+        assertEquals(0L, PackConverter.toBaseUnits(packs = 0L, looseUnits = 0L, unitsPerPack = 12L))
+        assertEquals(PackSplit(packs = 0L, remainder = 0L), PackConverter.splitForDisplay(0L, 12L))
+        assertEquals("0 Bottles", PackConverter.formatStock(0L, 12L, "Pack", "Bottle"))
+
+        // No pack unit (unitsPerPack == 0)
+        assertEquals(63L, PackConverter.toBaseUnits(packs = 0L, looseUnits = 63L, unitsPerPack = 0L))
+        assertEquals(PackSplit(packs = 0L, remainder = 63L), PackConverter.splitForDisplay(63L, 0L))
+        assertEquals("63 Bottles", PackConverter.formatStock(63L, 0L, "", "Bottle"))
+        assertEquals("1 Bottle", PackConverter.formatStock(1L, 0L, "", "Bottle"))
+    }
+
+    @Test
+    fun packConverter_rejectsDecimalsNegativesOverflowAndHalfSetPackConfig() {
+        // Rejected decimals (string and numeric)
+        for (bad in listOf("1.5", "2.0", "0.25", "1,5", "-1", "-5", "abc")) {
+            var rejected = false
+            try {
+                PackConverter.parseWholeNonNegativeLong(bad)
+            } catch (_: IllegalArgumentException) {
+                rejected = true
+            }
+            assertTrue("Expected rejection for '$bad'", rejected)
+        }
+
+        for (badDouble in listOf(1.5, -2.0, Double.NaN, Double.POSITIVE_INFINITY)) {
+            var rejected = false
+            try {
+                PackConverter.requireWholeNonNegativeLong(badDouble)
+            } catch (_: IllegalArgumentException) {
+                rejected = true
+            }
+            assertTrue("Expected rejection for double $badDouble", rejected)
+        }
+
+        // Rejected negatives in toBaseUnits and splitForDisplay
+        var negPacksRejected = false
+        try { PackConverter.toBaseUnits(-1L, 0L, 12L) } catch (_: IllegalArgumentException) { negPacksRejected = true }
+        assertTrue(negPacksRejected)
+
+        var negSplitRejected = false
+        try { PackConverter.splitForDisplay(-1L, 12L) } catch (_: IllegalArgumentException) { negSplitRejected = true }
+        assertTrue(negSplitRejected)
+
+        // Overflow check
+        var overflowRejected = false
+        try {
+            PackConverter.toBaseUnits(Long.MAX_VALUE / 2L, 0L, 10L)
+        } catch (_: ArithmeticException) {
+            overflowRejected = true
+        }
+        assertTrue(overflowRejected)
+
+        // Both-or-neither & range validation + legacy Product defaults
+        assertTrue(PackConverter.isValidPackConfig("", 0L))
+        assertTrue(PackConverter.isValidPackConfig("Carton", 24L))
+        assertFalse(PackConverter.isValidPackConfig("Pack", 0L))
+        assertFalse(PackConverter.isValidPackConfig("", 12L))
+        assertFalse(PackConverter.isValidPackConfig("Pack", 1L))
+        assertFalse(PackConverter.isValidPackConfig("Pack", 10_001L))
+        assertFalse(PackConverter.isValidPackConfig("X".repeat(31), 10L))
+
+        val legacy = Product.fromMap("p_legacy", mapOf("sku" to "OLD-1", "name" to "Legacy Item"))
+        assertEquals("", legacy.packUnit)
+        assertEquals(0L, legacy.unitsPerPack)
+        assertFalse(legacy.hasPackUnit())
+
+        val packed = Product.fromMap("p_pack", mapOf("sku" to "PK-1", "name" to "Water", "packUnit" to "Pack", "unitsPerPack" to 24))
+        assertEquals("Pack", packed.packUnit)
+        assertEquals(24L, packed.unitsPerPack)
+        assertTrue(packed.hasPackUnit())
+        assertEquals("Pack", packed.toMap()["packUnit"])
+        assertEquals(24L, packed.toMap()["unitsPerPack"])
+    }
+
+    @Test
+    fun packInput_receiveInPacks_convertsToBaseUnits_andRejectsZeroNegativeDecimal() {
+        val product = Product(
+            id = "p_water",
+            sku = "WTR-500",
+            name = "Mineral Water",
+            unit = "Bottle",
+            packUnit = "Pack",
+            unitsPerPack = 12L
+        )
+
+        // Receiving 5 Packs converts to 60 base Bottles before calling repository
+        val packsEntered = PackConverter.parseWholeNonNegativeLong("5", allowBlankAsZero = false)
+        assertTrue(packsEntered > 0L)
+        val receivedBaseUnits = PackConverter.toBaseUnits(
+            packs = packsEntered,
+            looseUnits = 0L,
+            unitsPerPack = product.unitsPerPack
+        )
+        assertEquals(60L, receivedBaseUnits)
+        assertEquals(
+            "5 Packs (60 total)",
+            PackConverter.formatStock(receivedBaseUnits, product.unitsPerPack, product.packUnit, product.unit)
+        )
+
+        // Zero pack amount must be rejected by positive-quantity check
+        val zeroPacks = PackConverter.parseWholeNonNegativeLong("0", allowBlankAsZero = false)
+        assertFalse(zeroPacks > 0L)
+
+        // Negative and decimal pack amounts must throw
+        for (invalid in listOf("-1", "0.5", "2.5", "1,2")) {
+            var rejected = false
+            try {
+                PackConverter.parseWholeNonNegativeLong(invalid, allowBlankAsZero = false)
+            } catch (_: IllegalArgumentException) {
+                rejected = true
+            }
+            assertTrue("Expected pack receive validation to reject '$invalid'", rejected)
+        }
+    }
+
+    @Test
+    fun packInput_sellInPacksPlusLooseUnits_allocatesFefoAndCalculatesLineInBaseUnits() {
+        val now = 1_750_000_000_000L
+        val day = 86_400_000L
+        val product = Product(
+            id = "p_juice",
+            sku = "JC-1L",
+            name = "Orange Juice",
+            unit = "Bottle",
+            packUnit = "Pack",
+            unitsPerPack = 12L,
+            sellingPriceMinor = 500L // 5.00 per base Bottle
+        )
+
+        // Sell 2 Packs + 4 loose Bottles = 28 Bottles
+        val sellBaseUnits = PackConverter.toBaseUnits(
+            packsInput = "2",
+            looseUnitsInput = "4",
+            unitsPerPack = product.unitsPerPack
+        )
+        assertEquals(28L, sellBaseUnits)
+        assertEquals(
+            "2 Packs + 4 Bottles (28 total)",
+            PackConverter.formatStock(sellBaseUnits, product.unitsPerPack, product.packUnit, product.unit)
+        )
+
+        // FEFO and MoneyMath operate strictly on converted base units (28)
+        val batches = listOf(
+            BatchCandidate("b1", "LOT-1", now + 5 * day, remainingQty = 20L, unitCostMinor = 300L, status = "ACTIVE"),
+            BatchCandidate("b2", "LOT-2", now + 20 * day, remainingQty = 30L, unitCostMinor = 300L, status = "ACTIVE")
+        )
+        val alloc = FefoAllocator.allocate(batches, requestedQty = sellBaseUnits, nowEpochMillis = now)
+        assertTrue(alloc is FefoAllocationResult.Success)
+        val slices = (alloc as FefoAllocationResult.Success).slices
+        assertEquals(2, slices.size)
+        assertEquals(20L, slices[0].quantity)
+        assertEquals(8L, slices[1].quantity)
+
+        val line = MoneyMath.calculateLine(
+            unitPriceMinor = product.sellingPriceMinor,
+            quantity = sellBaseUnits,
+            discountBps = 0,
+            taxEnabled = false,
+            taxRateBps = 0,
+            taxInclusive = false,
+            taxExempt = false
+        )
+        assertEquals(14_000L, line.lineTotalMinor)
+    }
+
+    @Test
+    fun packInput_stockCountPacksPlusLoose_convertsToBaseUnitsAndComputesDiff() {
+        val products = listOf(
+            Product(
+                id = "p1",
+                sku = "WTR-500",
+                name = "Mineral Water",
+                unit = "Bottle",
+                packUnit = "Pack",
+                unitsPerPack = 12L,
+                currentStock = 60L // 5 Packs
+            ),
+            Product(
+                id = "p2",
+                sku = "TEA-500",
+                name = "Iced Tea",
+                unit = "Bottle",
+                packUnit = "Pack",
+                unitsPerPack = 12L,
+                currentStock = 24L // 2 Packs
+            )
+        )
+
+        // Counted 4 Packs + 9 loose Bottles for p1 -> 57 base units (-3 shortage)
+        val countedP1 = PackConverter.toBaseUnits(
+            packsInput = "4",
+            looseUnitsInput = "9",
+            unitsPerPack = products[0].unitsPerPack
+        )
+        assertEquals(57L, countedP1)
+
+        // Counted 3 Packs + 2 loose Bottles for p2 -> 38 base units (+14 surplus)
+        val countedP2 = PackConverter.toBaseUnits(
+            packsInput = "3",
+            looseUnitsInput = "2",
+            unitsPerPack = products[1].unitsPerPack
+        )
+        assertEquals(38L, countedP2)
+
+        var entries = emptyMap<String, Long>()
+        entries = StockCountCalculator.upsertEntry(entries, "p1", countedP1)
+        entries = StockCountCalculator.upsertEntry(entries, "p2", countedP2)
+
+        val summary = StockCountCalculator.computeSummary(products, entries)
+        assertEquals(2, summary.countedCount)
+        assertEquals(2, summary.differenceCount)
+
+        val shortage = summary.differences.first { it.productId == "p1" }
+        assertEquals(60L, shortage.systemQty)
+        assertEquals(57L, shortage.countedQty)
+        assertEquals(-3L, shortage.difference)
+        assertEquals(StockCountDiffKind.SHORTAGE, shortage.kind)
+        assertEquals("3 Bottles", PackConverter.formatStock(3L, 12L, "Pack", "Bottle"))
+
+        val surplus = summary.differences.first { it.productId == "p2" }
+        assertEquals(24L, surplus.systemQty)
+        assertEquals(38L, surplus.countedQty)
+        assertEquals(14L, surplus.difference)
+        assertEquals(StockCountDiffKind.SURPLUS, surplus.kind)
+        assertEquals("1 Pack + 2 Bottles (14 total)", PackConverter.formatStock(14L, 12L, "Pack", "Bottle"))
+    }
+
+    @Test
+    fun expiryDateHelper_preservesPickedCalendarDayAcrossTimezonesAndFormatsSameDay() {
+        val utcTz = TimeZone.getTimeZone("UTC")
+        // Material 3 DatePicker returns UTC midnight for 2026-12-25
+        val pickedUtcMillis = Calendar.getInstance(utcTz).apply {
+            clear()
+            set(2026, Calendar.DECEMBER, 25, 0, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        val originalDefaultTz = TimeZone.getDefault()
+        try {
+            val zonesToCheck = listOf("America/Los_Angeles", "UTC", "Asia/Dubai", "Pacific/Auckland")
+            for (zoneId in zonesToCheck) {
+                val tz = TimeZone.getTimeZone(zoneId)
+                TimeZone.setDefault(tz)
+
+                val savedEpoch = ExpiryDateHelper.utcPickerMillisToLocalEpoch(pickedUtcMillis, tz)
+                assertEquals(
+                    "Formatted yyyy-MM-dd shifted in $zoneId",
+                    "2026-12-25",
+                    PdfDocumentGenerator.formatDate(savedEpoch, "yyyy-MM-dd")
+                )
+                assertEquals(
+                    "Formatted dd/MM/yyyy shifted in $zoneId",
+                    "25/12/2026",
+                    PdfDocumentGenerator.formatDate(savedEpoch, "dd/MM/yyyy")
+                )
+
+                // Round-trip back to DatePicker UTC midnight matches originally picked date
+                assertEquals(
+                    pickedUtcMillis,
+                    ExpiryDateHelper.localEpochToUtcPickerMillis(savedEpoch, tz)
+                )
+            }
+        } finally {
+            TimeZone.setDefault(originalDefaultTz)
+        }
+
+        // 0L ("no expiry") converts to null picker selection and formats as dash
+        assertNull(ExpiryDateHelper.localEpochToUtcPickerMillis(0L))
+        assertEquals("—", PdfDocumentGenerator.formatDate(0L, "yyyy-MM-dd"))
+
+        // Past-date guard allows today and future, rejects yesterday
+        val laTz = TimeZone.getTimeZone("America/Los_Angeles")
+        val nowMillis = Calendar.getInstance(laTz).apply {
+            clear()
+            set(2026, Calendar.JUNE, 15, 14, 30, 0)
+        }.timeInMillis
+        val yesterdayUtc = Calendar.getInstance(utcTz).apply {
+            clear()
+            set(2026, Calendar.JUNE, 14, 0, 0, 0)
+        }.timeInMillis
+        val todayUtc = Calendar.getInstance(utcTz).apply {
+            clear()
+            set(2026, Calendar.JUNE, 15, 0, 0, 0)
+        }.timeInMillis
+        val tomorrowUtc = Calendar.getInstance(utcTz).apply {
+            clear()
+            set(2026, Calendar.JUNE, 16, 0, 0, 0)
+        }.timeInMillis
+
+        assertTrue(ExpiryDateHelper.isPastUtcPickerDate(yesterdayUtc, nowMillis, laTz))
+        assertFalse(ExpiryDateHelper.isPastUtcPickerDate(todayUtc, nowMillis, laTz))
+        assertFalse(ExpiryDateHelper.isPastUtcPickerDate(tomorrowUtc, nowMillis, laTz))
     }
 }

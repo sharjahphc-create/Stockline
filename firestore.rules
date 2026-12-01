@@ -163,6 +163,8 @@ service cloud.firestore {
     }
 
     function isValidProduct(data, businessId) {
+      let packUnitVal = ('packUnit' in data) ? data.packUnit : '';
+      let unitsPerPackVal = ('unitsPerPack' in data) ? data.unitsPerPack : 0;
       return data.keys().hasAll([
                'businessId', 'sku', 'barcode', 'name', 'description', 'category', 'unit',
                'purchaseCostMinor', 'sellingPriceMinor', 'minStockLevel', 'currentStock',
@@ -170,6 +172,7 @@ service cloud.firestore {
              ]) &&
              data.keys().hasOnly([
                'businessId', 'sku', 'barcode', 'name', 'description', 'category', 'unit',
+               'packUnit', 'unitsPerPack',
                'purchaseCostMinor', 'sellingPriceMinor', 'minStockLevel', 'currentStock',
                'lastMovementId', 'taxCategory', 'customTaxRateBps', 'taxExempt', 'imageUrl',
                'archived', 'createdByUid', 'createdAt', 'updatedAt'
@@ -181,6 +184,12 @@ service cloud.firestore {
              isBoundedString(data.description, 500) &&
              isBoundedString(data.category, 80) &&
              isNonEmptyString(data.unit, 24) &&
+             (!('packUnit' in data) || isBoundedString(data.packUnit, 30)) &&
+             (!('unitsPerPack' in data) || (data.unitsPerPack is int && (data.unitsPerPack == 0 || (data.unitsPerPack >= 2 && data.unitsPerPack <= 10000)))) &&
+             packUnitVal is string &&
+             unitsPerPackVal is int &&
+             ((packUnitVal.trim().size() == 0 && unitsPerPackVal == 0) ||
+              (packUnitVal.trim().size() >= 1 && packUnitVal.trim().size() <= 30 && unitsPerPackVal >= 2 && unitsPerPackVal <= 10000)) &&
              data.purchaseCostMinor is int && data.purchaseCostMinor >= 0 &&
              data.sellingPriceMinor is int && data.sellingPriceMinor >= 0 &&
              data.minStockLevel is int && data.minStockLevel >= 0 &&
@@ -843,6 +852,7 @@ service cloud.firestore {
                             incoming().currentStock == existing().currentStock &&
                             incoming().diff(existing()).affectedKeys().hasOnly([
                               'sku', 'barcode', 'name', 'description', 'category', 'unit',
+                              'packUnit', 'unitsPerPack',
                               'purchaseCostMinor', 'sellingPriceMinor', 'minStockLevel',
                               'taxCategory', 'customTaxRateBps', 'taxExempt', 'imageUrl', 'archived', 'updatedAt'
                             ])) ||

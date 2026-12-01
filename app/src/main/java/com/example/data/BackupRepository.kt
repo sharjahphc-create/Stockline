@@ -346,6 +346,7 @@ class BackupRepository(
             JSONObject().apply {
                 put("id", p.id); put("sku", p.sku); put("barcode", p.barcode); put("name", p.name)
                 put("description", p.description); put("category", p.category); put("unit", p.unit)
+                put("packUnit", p.packUnit); put("unitsPerPack", p.unitsPerPack)
                 put("purchaseCostMinor", p.purchaseCostMinor); put("sellingPriceMinor", p.sellingPriceMinor)
                 put("currentStock", p.currentStock); put("lastMovementId", p.lastMovementId)
                 put("minStockLevel", p.minStockLevel); put("taxCategory", p.taxCategory)

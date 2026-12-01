@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -34,6 +35,7 @@ import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -43,6 +45,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -56,6 +59,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -64,6 +69,7 @@ import com.example.data.Batch
 import com.example.data.Product
 import com.example.domain.FefoAllocator
 import com.example.domain.MoneyMath
+import com.example.domain.PackConverter
 import com.example.domain.PdfDocumentGenerator
 import com.example.domain.StockReconciler
 import com.example.domain.TaxCategory
@@ -71,6 +77,8 @@ import com.example.ui.StockLineViewModel
 import com.example.ui.WorkspaceData
 import com.example.ui.components.BarcodeScannerDialog
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.ExpiryDateHelper
+import com.example.ui.components.ExpiryDatePickerField
 import com.example.ui.components.MoneyText
 import com.example.ui.components.MonoCodeText
 import com.example.ui.components.SearchInputBar
@@ -324,8 +332,14 @@ fun InventoryScreen(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                val sellableDisplay = PackConverter.formatStock(
+                                                    baseUnits = sellableQty,
+                                                    unitsPerPack = prod.unitsPerPack,
+                                                    packName = prod.packUnit,
+                                                    baseUnitName = prod.unit
+                                                )
                                                 StatusPill(
-                                                    text = "Sellable: $sellableQty ${prod.unit}",
+                                                    text = "Sellable: $sellableDisplay",
                                                     containerColor = if (isLow) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.secondaryContainer,
                                                     contentColor = if (isLow) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSecondaryContainer
                                                 )
@@ -354,8 +368,14 @@ fun InventoryScreen(
                                             }
                                         }
                                         if (data.isAdminOrOwner) {
+                                            val ledgerDisplay = PackConverter.formatStock(
+                                                baseUnits = prod.currentStock,
+                                                unitsPerPack = prod.unitsPerPack,
+                                                packName = prod.packUnit,
+                                                baseUnitName = prod.unit
+                                            )
                                             Text(
-                                                "Cost: ${MoneyMath.formatMinor(prod.purchaseCostMinor, sym)} • Min Level: ${prod.minStockLevel} • Ledger Stock: ${prod.currentStock}",
+                                                "Cost: ${MoneyMath.formatMinor(prod.purchaseCostMinor, sym)} • Min Level: ${prod.minStockLevel} • Ledger Stock: $ledgerDisplay",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -391,6 +411,7 @@ fun InventoryScreen(
                                     else -> Triple("FEFO ACTIVE", MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
                                 }
 
+                                val parentProduct = data.products.firstOrNull { it.id == batch.productId }
                                 StockCard(modifier = Modifier.fillMaxWidth()) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth().padding(14.dp),
@@ -400,22 +421,39 @@ fun InventoryScreen(
                                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                             Text(batch.productName, style = MaterialTheme.typography.titleSmall)
                                             MonoCodeText("Batch ${batch.batchNumber} • Exp: ${PdfDocumentGenerator.formatDate(batch.expiryEpochMillis)}")
+                                            val remainingText = if (parentProduct != null) {
+                                                PackConverter.formatStock(
+                                                    baseUnits = batch.remainingQty,
+                                                    unitsPerPack = parentProduct.unitsPerPack,
+                                                    packName = parentProduct.packUnit,
+                                                    baseUnitName = parentProduct.unit
+                                                )
+                                            } else {
+                                                batch.remainingQty.toString()
+                                            }
+                                            val receivedText = if (parentProduct != null) {
+                                                PackConverter.formatStock(
+                                                    baseUnits = batch.receivedQty,
+                                                    unitsPerPack = parentProduct.unitsPerPack,
+                                                    packName = parentProduct.packUnit,
+                                                    baseUnitName = parentProduct.unit
+                                                )
+                                            } else {
+                                                batch.receivedQty.toString()
+                                            }
                                             Text(
-                                                "Remaining ${batch.remainingQty} of ${batch.receivedQty}",
+                                                "Remaining $remainingText of $receivedText",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
                                         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                             StatusPill(pillLabel, pillBg, pillFg)
-                                            if (data.isAdminOrOwner && batch.remainingQty > 0L) {
-                                                val parentProduct = data.products.firstOrNull { it.id == batch.productId }
-                                                if (parentProduct != null) {
-                                                    TextButton(onClick = { adjustTargetBatch = parentProduct to batch }) {
-                                                        Icon(Icons.Outlined.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                        Spacer(modifier = Modifier.width(4.dp))
-                                                        Text("Adjust")
-                                                    }
+                                            if (data.isAdminOrOwner && batch.remainingQty > 0L && parentProduct != null) {
+                                                TextButton(onClick = { adjustTargetBatch = parentProduct to batch }) {
+                                                    Icon(Icons.Outlined.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text("Adjust")
                                                 }
                                             }
                                         }
@@ -473,11 +511,12 @@ fun InventoryScreen(
         ProductEditorDialog(
             existing = editingProduct,
             defaultUnit = business.defaultUnit,
+            currencySymbol = sym,
             businessStandardRateBps = business.taxRateBps.toInt(),
             businessCustomRateBps = business.customTaxRateBps.toInt(),
             busy = busy,
             onDismiss = { showCreateProduct = false; editingProduct = null },
-            onSave = { sku, barcode, name, desc, cat, unit, cost, price, minStock, taxCategory, customRateBps, archived ->
+            onSave = { sku, barcode, name, desc, cat, unit, cost, price, minStock, taxCategory, customRateBps, archived, packUnit, unitsPerPack ->
                 val target = editingProduct
                 val isExempt = taxCategory == TaxCategory.EXEMPT
                 if (target == null) {
@@ -493,7 +532,9 @@ fun InventoryScreen(
                         minStockLevel = minStock,
                         taxExempt = isExempt,
                         taxCategory = taxCategory.name,
-                        customTaxRateBps = customRateBps
+                        customTaxRateBps = customRateBps,
+                        packUnit = packUnit,
+                        unitsPerPack = unitsPerPack
                     ) {
                         showCreateProduct = false
                     }
@@ -512,7 +553,9 @@ fun InventoryScreen(
                         taxExempt = isExempt,
                         archived = archived,
                         taxCategory = taxCategory.name,
-                        customTaxRateBps = customRateBps
+                        customTaxRateBps = customRateBps,
+                        packUnit = packUnit,
+                        unitsPerPack = unitsPerPack
                     ) {
                         editingProduct = null
                     }
@@ -524,11 +567,11 @@ fun InventoryScreen(
     receiveTargetProduct?.let { prod ->
         ReceiveBatchDialog(
             product = prod,
+            dateFormat = business.dateFormat,
             busy = busy,
             onDismiss = { receiveTargetProduct = null },
-            onConfirm = { batchNo, qty, cost, expiryDays, reason ->
+            onConfirm = { batchNo, qty, cost, expiryMs, reason ->
                 val nowMs = System.currentTimeMillis()
-                val expiryMs = if (expiryDays > 0) nowMs + expiryDays * 86_400_000L else 0L
                 viewModel.receiveStockBatch(prod, batchNo, qty, cost, nowMs, expiryMs, reason) {
                     receiveTargetProduct = null
                 }
@@ -562,7 +605,13 @@ fun InventoryScreen(
                     it.barcode.equals(code, ignoreCase = true) || it.sku.equals(code, ignoreCase = true)
                 }
                 if (matched != null) {
-                    viewModel.showMessage("Matched ${matched.name} (${matched.sku}) — stock: ${matched.currentStock} ${matched.unit}")
+                    val matchedStock = PackConverter.formatStock(
+                        baseUnits = matched.currentStock,
+                        unitsPerPack = matched.unitsPerPack,
+                        packName = matched.packUnit,
+                        baseUnitName = matched.unit
+                    )
+                    viewModel.showMessage("Matched ${matched.name} (${matched.sku}) — stock: $matchedStock")
                 } else {
                     viewModel.showMessage("No product matched barcode '$code'.", isError = true)
                 }
@@ -646,11 +695,12 @@ fun InventoryScreen(
 private fun ProductEditorDialog(
     existing: Product?,
     defaultUnit: String,
+    currencySymbol: String,
     businessStandardRateBps: Int,
     businessCustomRateBps: Int,
     busy: Boolean,
     onDismiss: () -> Unit,
-    onSave: (String, String, String, String, String, String, Long, Long, Long, TaxCategory, Long, Boolean) -> Unit
+    onSave: (String, String, String, String, String, String, Long, Long, Long, TaxCategory, Long, Boolean, String, Long) -> Unit
 ) {
     var sku by remember { mutableStateOf(existing?.sku ?: "") }
     var barcode by remember { mutableStateOf(existing?.barcode ?: "") }
@@ -669,7 +719,45 @@ private fun ProductEditorDialog(
         )
     }
     var archived by remember { mutableStateOf(existing?.archived ?: false) }
+    var soldInPacks by remember { mutableStateOf(existing?.hasPackUnit() ?: false) }
+    var packUnit by remember { mutableStateOf(existing?.packUnit ?: "") }
+    var unitsPerPackText by remember {
+        mutableStateOf(existing?.unitsPerPack?.takeIf { it > 0L }?.toString() ?: "")
+    }
     var showBarcodeScanner by remember { mutableStateOf(false) }
+
+    val cleanPackUnit = packUnit.trim()
+    val parsedUnitsPerPack = unitsPerPackText.trim().toLongOrNull()
+    val packUnitNameErrorRes: Int? = if (!soldInPacks) {
+        null
+    } else when {
+        cleanPackUnit.isEmpty() -> R.string.product_pack_both_or_neither
+        cleanPackUnit.length > PackConverter.MAX_PACK_UNIT_LENGTH -> R.string.product_pack_unit_too_long
+        else -> null
+    }
+    val unitsPerPackErrorRes: Int? = if (!soldInPacks) {
+        null
+    } else when {
+        unitsPerPackText.isBlank() -> R.string.product_pack_both_or_neither
+        parsedUnitsPerPack == null ||
+            parsedUnitsPerPack !in PackConverter.MIN_UNITS_PER_PACK..PackConverter.MAX_UNITS_PER_PACK ->
+            R.string.product_units_per_pack_range
+        else -> null
+    }
+    val packConfigValid = !soldInPacks ||
+        (packUnitNameErrorRes == null && unitsPerPackErrorRes == null &&
+            PackConverter.isValidPackConfig(cleanPackUnit, parsedUnitsPerPack ?: 0L))
+
+    val parsedSellingMinor = MoneyMath.parseMajorToMinor(priceText)
+    val packPriceMinor = if (
+        soldInPacks &&
+        parsedUnitsPerPack != null &&
+        parsedUnitsPerPack in PackConverter.MIN_UNITS_PER_PACK..PackConverter.MAX_UNITS_PER_PACK &&
+        parsedSellingMinor != null &&
+        parsedSellingMinor > 0L
+    ) {
+        runCatching { Math.multiplyExact(parsedSellingMinor, parsedUnitsPerPack) }.getOrNull()
+    } else null
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -740,6 +828,153 @@ private fun ProductEditorDialog(
                     )
                 }
 
+                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.product_sold_in_packs_toggle),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                        if (soldInPacks) {
+                            Text(
+                                text = stringResource(
+                                    R.string.product_sold_in_packs_hint,
+                                    unit.trim().ifBlank { defaultUnit }
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = soldInPacks,
+                        onCheckedChange = { enabled ->
+                            soldInPacks = enabled
+                            if (!enabled) {
+                                packUnit = ""
+                                unitsPerPackText = ""
+                            }
+                        },
+                        modifier = Modifier.testTag("product_sold_in_packs_switch")
+                    )
+                }
+
+                if (soldInPacks) {
+                    OutlinedTextField(
+                        value = packUnit,
+                        onValueChange = { packUnit = it.take(PackConverter.MAX_PACK_UNIT_LENGTH) },
+                        label = { Text(stringResource(R.string.product_pack_unit_label)) },
+                        singleLine = true,
+                        isError = packUnitNameErrorRes != null,
+                        supportingText = packUnitNameErrorRes?.let { errId ->
+                            { Text(stringResource(errId)) }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("product_pack_unit_input")
+                    )
+                    OutlinedTextField(
+                        value = unitsPerPackText,
+                        onValueChange = { unitsPerPackText = it },
+                        label = { Text(stringResource(R.string.product_units_per_pack_label)) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        isError = unitsPerPackErrorRes != null,
+                        supportingText = unitsPerPackErrorRes?.let { errId ->
+                            { Text(stringResource(errId)) }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("product_units_per_pack_input")
+                    )
+                    if (packPriceMinor != null && parsedSellingMinor != null && parsedUnitsPerPack != null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("product_pack_price_preview")
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    R.string.product_pack_price_preview,
+                                    MoneyMath.formatMinor(packPriceMinor, currencySymbol),
+                                    MoneyMath.formatMinor(parsedSellingMinor, currencySymbol),
+                                    parsedUnitsPerPack
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                    if (existing != null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f),
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("product_pack_edit_warning")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.WarningAmber,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = stringResource(
+                                        R.string.product_pack_edit_warning,
+                                        unit.trim().ifBlank { existing.unit }
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                            }
+                        }
+                    }
+                } else if (existing != null && existing.hasPackUnit()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f),
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("product_pack_edit_warning")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.WarningAmber,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string.product_pack_edit_warning,
+                                    unit.trim().ifBlank { existing.unit }
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                        }
+                    }
+                }
+
                 if (existing != null) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("Archive Product", style = MaterialTheme.typography.bodyMedium)
@@ -757,9 +992,15 @@ private fun ProductEditorDialog(
                     val customRate = if (taxCategory == TaxCategory.CUSTOM && customRateText.isNotBlank()) {
                         (MoneyMath.parsePercentToBps(customRateText) ?: 0).toLong()
                     } else 0L
-                    onSave(sku, barcode, name, desc, category, unit, cost, price, minStock, taxCategory, customRate, archived)
+                    val finalPackUnit = if (soldInPacks) cleanPackUnit else ""
+                    val finalUnitsPerPack = if (soldInPacks) (parsedUnitsPerPack ?: 0L) else 0L
+                    onSave(
+                        sku, barcode, name, desc, category, unit, cost, price, minStock,
+                        taxCategory, customRate, archived, finalPackUnit, finalUnitsPerPack
+                    )
                 },
-                enabled = !busy && name.isNotBlank() && sku.isNotBlank()
+                enabled = !busy && name.isNotBlank() && sku.isNotBlank() && packConfigValid,
+                modifier = Modifier.testTag("save_product_btn")
             ) { Text(stringResource(R.string.action_save)) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } }
@@ -777,35 +1018,140 @@ private fun ProductEditorDialog(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ReceiveBatchDialog(
     product: Product,
+    dateFormat: String,
     busy: Boolean,
     onDismiss: () -> Unit,
-    onConfirm: (batchNo: String, qty: Long, costMinor: Long, expiryDaysFromNow: Int, reason: String) -> Unit
+    onConfirm: (batchNo: String, qty: Long, costMinor: Long, expiryEpochMillis: Long, reason: String) -> Unit
 ) {
     var batchNo by remember { mutableStateOf("LOT-${(System.currentTimeMillis() % 10000)}") }
-    var qtyText by remember { mutableStateOf("20") }
+    var usePackUnit by remember(product.id) { mutableStateOf(false) }
+    var qtyText by remember(product.id) { mutableStateOf("20") }
     var costText by remember { mutableStateOf(MoneyMath.minorToEditableMajor(product.purchaseCostMinor)) }
-    var expiryDaysText by remember { mutableStateOf("90") }
+    var expiryEpochMillis by remember(product.id) { mutableStateOf(ExpiryDateHelper.daysFromTodayEpoch(90)) }
     var reason by remember { mutableStateOf("Warehouse stock receipt") }
+
+    val hasPack = product.hasPackUnit()
+    val parsedEntry = remember(qtyText, usePackUnit, product.unitsPerPack) {
+        if (qtyText.isBlank()) {
+            Result.failure(IllegalArgumentException("blank"))
+        } else {
+            runCatching {
+                val whole = PackConverter.parseWholeNonNegativeLong(qtyText, allowBlankAsZero = false)
+                require(whole > 0L) { "zero" }
+                val base = if (hasPack && usePackUnit) {
+                    PackConverter.toBaseUnits(packs = whole, looseUnits = 0L, unitsPerPack = product.unitsPerPack)
+                } else {
+                    whole
+                }
+                whole to base
+            }
+        }
+    }
+    val validBaseQty = parsedEntry.getOrNull()?.second
+    val enteredCount = parsedEntry.getOrNull()?.first
+    val showQtyError = qtyText.isNotEmpty() && parsedEntry.isFailure
+    val qtyErrorRes = when (parsedEntry.exceptionOrNull()) {
+        is ArithmeticException -> R.string.pack_quantity_overflow
+        else -> R.string.pack_positive_whole_required
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Receive Batch: ${product.name}") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 OutlinedTextField(value = batchNo, onValueChange = { batchNo = it.uppercase() }, label = { Text("Batch Number *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = qtyText, onValueChange = { qtyText = it }, label = { Text("Qty (${product.unit}) *") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = costText, onValueChange = { costText = it }, label = { Text("Unit Cost") }, singleLine = true, modifier = Modifier.weight(1f))
+
+                if (hasPack) {
+                    Text(
+                        text = stringResource(R.string.pack_unit_selector_label),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    SingleChoiceSegmentedButtonRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("receive_unit_selector")
+                    ) {
+                        SegmentedButton(
+                            selected = !usePackUnit,
+                            onClick = { usePackUnit = false },
+                            shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)
+                        ) {
+                            Text(product.unit, maxLines = 1)
+                        }
+                        SegmentedButton(
+                            selected = usePackUnit,
+                            onClick = { usePackUnit = true },
+                            shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
+                        ) {
+                            Text("${product.packUnit} (${product.unitsPerPack})", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
                 }
-                OutlinedTextField(
-                    value = expiryDaysText,
-                    onValueChange = { expiryDaysText = it },
-                    label = { Text("Expires in Days (0 = non-perishable)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+
+                val activeUnitLabel = if (hasPack && usePackUnit) product.packUnit else product.unit
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = qtyText,
+                        onValueChange = { qtyText = it },
+                        label = { Text("Qty ($activeUnitLabel) *") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        isError = showQtyError,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("receive_qty_input")
+                    )
+                    OutlinedTextField(
+                        value = costText,
+                        onValueChange = { costText = it },
+                        label = {
+                            Text(
+                                if (hasPack) stringResource(R.string.pack_receive_cost_hint, product.unit)
+                                else "Unit Cost"
+                            )
+                        },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                if (showQtyError) {
+                    Text(
+                        text = stringResource(qtyErrorRes),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("receive_qty_error")
+                    )
+                } else if (hasPack && usePackUnit && enteredCount != null && validBaseQty != null) {
+                    Text(
+                        text = stringResource(
+                            R.string.pack_live_preview,
+                            enteredCount,
+                            PackConverter.pluralizeUnit(enteredCount, product.packUnit),
+                            validBaseQty,
+                            PackConverter.pluralizeUnit(validBaseQty, product.unit)
+                        ),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.testTag("receive_pack_preview")
+                    )
+                }
+
+                ExpiryDatePickerField(
+                    expiryEpochMillis = expiryEpochMillis,
+                    onExpiryEpochMillisChange = { expiryEpochMillis = it },
+                    dateFormat = dateFormat,
+                    allowPastDates = false,
+                    testTagPrefix = "receive_expiry_date"
                 )
                 OutlinedTextField(value = reason, onValueChange = { reason = it }, label = { Text("Receipt Reference / Note") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             }
@@ -813,18 +1159,19 @@ private fun ReceiveBatchDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val qty = qtyText.toLongOrNull() ?: 0L
+                    val qty = validBaseQty ?: return@Button
                     val cost = MoneyMath.parseMajorToMinor(costText) ?: product.purchaseCostMinor
-                    val expDays = expiryDaysText.toIntOrNull() ?: 0
-                    if (qty > 0L) onConfirm(batchNo, qty, cost, expDays, reason)
+                    if (qty > 0L) onConfirm(batchNo, qty, cost, expiryEpochMillis, reason)
                 },
-                enabled = !busy && (qtyText.toLongOrNull() ?: 0L) > 0L
+                enabled = !busy && (validBaseQty ?: 0L) > 0L && batchNo.isNotBlank(),
+                modifier = Modifier.testTag("confirm_receive_batch_btn")
             ) { Text("Receive Stock") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } }
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AdjustBatchDialog(
     product: Product,
@@ -833,16 +1180,66 @@ private fun AdjustBatchDialog(
     onDismiss: () -> Unit,
     onConfirm: (delta: Long, movType: String, reason: String) -> Unit
 ) {
-    var deltaText by remember { mutableStateOf("-1") }
+    val hasPack = product.hasPackUnit()
     var isExpiredRemoval by remember { mutableStateOf(false) }
     var reason by remember { mutableStateOf("") }
+
+    // Non-pack state (existing signed delta behavior)
+    var deltaText by remember { mutableStateOf("-1") }
+
+    // Pack-enabled state: explicit Add/Remove direction + Base/Pack selector
+    var isRemoval by remember(product.id) { mutableStateOf(true) }
+    var usePackUnit by remember(product.id) { mutableStateOf(false) }
+    var packAmountText by remember(product.id) { mutableStateOf("1") }
+
+    val parsedPackSignedDelta: Result<Pair<Long, Long>> = remember(
+        hasPack, isExpiredRemoval, isRemoval, usePackUnit, packAmountText, product.unitsPerPack
+    ) {
+        if (!hasPack || isExpiredRemoval) {
+            Result.failure(IllegalStateException("unused"))
+        } else if (packAmountText.isBlank()) {
+            Result.failure(IllegalArgumentException("blank"))
+        } else {
+            runCatching {
+                val whole = PackConverter.parseWholeNonNegativeLong(packAmountText, allowBlankAsZero = false)
+                require(whole > 0L) { "zero" }
+                val baseAbs = if (usePackUnit) {
+                    PackConverter.toBaseUnits(packs = whole, looseUnits = 0L, unitsPerPack = product.unitsPerPack)
+                } else {
+                    whole
+                }
+                val signed = if (isRemoval) -baseAbs else baseAbs
+                whole to signed
+            }
+        }
+    }
+
+    val effectiveDelta: Long? = when {
+        isExpiredRemoval -> -batch.remainingQty
+        hasPack -> parsedPackSignedDelta.getOrNull()?.second
+        else -> deltaText.toLongOrNull()?.takeIf { it != 0L }
+    }
+    val showPackAmountError = hasPack && !isExpiredRemoval && packAmountText.isNotEmpty() && parsedPackSignedDelta.isFailure
+    val packAmountErrorRes = when (parsedPackSignedDelta.exceptionOrNull()) {
+        is ArithmeticException -> R.string.pack_quantity_overflow
+        else -> R.string.pack_positive_whole_required
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Adjust Batch ${batch.batchNumber}") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Current batch remaining: ${batch.remainingQty} ${product.unit}", style = MaterialTheme.typography.bodySmall)
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val remainingFormatted = PackConverter.formatStock(
+                    baseUnits = batch.remainingQty,
+                    unitsPerPack = product.unitsPerPack,
+                    packName = product.packUnit,
+                    baseUnitName = product.unit
+                )
+                Text("Current batch remaining: $remainingFormatted", style = MaterialTheme.typography.bodySmall)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Mark as Expired Stock Removal", style = MaterialTheme.typography.bodyMedium)
                     Switch(
@@ -856,13 +1253,106 @@ private fun AdjustBatchDialog(
                         }
                     )
                 }
-                OutlinedTextField(
-                    value = deltaText,
-                    onValueChange = { deltaText = it },
-                    label = { Text("Quantity Delta (e.g. -5 or +3)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+
+                if (hasPack && !isExpiredRemoval) {
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        SegmentedButton(
+                            selected = isRemoval,
+                            onClick = { isRemoval = true },
+                            shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)
+                        ) {
+                            Text(stringResource(R.string.pack_adjust_remove), maxLines = 1)
+                        }
+                        SegmentedButton(
+                            selected = !isRemoval,
+                            onClick = { isRemoval = false },
+                            shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
+                        ) {
+                            Text(stringResource(R.string.pack_adjust_add), maxLines = 1)
+                        }
+                    }
+
+                    Text(
+                        text = stringResource(R.string.pack_unit_selector_label),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    SingleChoiceSegmentedButtonRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("adjust_unit_selector")
+                    ) {
+                        SegmentedButton(
+                            selected = !usePackUnit,
+                            onClick = { usePackUnit = false },
+                            shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)
+                        ) {
+                            Text(product.unit, maxLines = 1)
+                        }
+                        SegmentedButton(
+                            selected = usePackUnit,
+                            onClick = { usePackUnit = true },
+                            shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
+                        ) {
+                            Text("${product.packUnit} (${product.unitsPerPack})", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+
+                    val activeUnitLabel = if (usePackUnit) product.packUnit else product.unit
+                    OutlinedTextField(
+                        value = packAmountText,
+                        onValueChange = { packAmountText = it },
+                        label = { Text("Quantity ($activeUnitLabel) *") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        isError = showPackAmountError,
+                        supportingText = if (showPackAmountError) {
+                            { Text(stringResource(packAmountErrorRes)) }
+                        } else null,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("adjust_qty_input")
+                    )
+
+                    val enteredPair = parsedPackSignedDelta.getOrNull()
+                    if (enteredPair != null) {
+                        val (enteredCount, signedDelta) = enteredPair
+                        val absBase = kotlin.math.abs(signedDelta)
+                        if (usePackUnit) {
+                            Text(
+                                text = stringResource(
+                                    R.string.pack_live_preview,
+                                    enteredCount,
+                                    PackConverter.pluralizeUnit(enteredCount, product.packUnit),
+                                    absBase,
+                                    PackConverter.pluralizeUnit(absBase, product.unit)
+                                ),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.testTag("adjust_pack_preview")
+                            )
+                        }
+                        val signedStr = if (signedDelta > 0L) "+$signedDelta" else "$signedDelta"
+                        Text(
+                            text = stringResource(
+                                R.string.pack_adjust_delta_preview,
+                                "$signedStr ${PackConverter.pluralizeUnit(absBase, product.unit)}"
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = if (isExpiredRemoval) "-${batch.remainingQty}" else deltaText,
+                        onValueChange = { deltaText = it },
+                        enabled = !isExpiredRemoval,
+                        label = { Text("Quantity Delta (e.g. -5 or +3)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
                 OutlinedTextField(
                     value = reason,
                     onValueChange = { reason = it },
@@ -875,12 +1365,13 @@ private fun AdjustBatchDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val delta = deltaText.toLongOrNull() ?: 0L
+                    val delta = effectiveDelta ?: return@Button
                     if (delta != 0L && reason.trim().length >= 3) {
                         onConfirm(delta, if (isExpiredRemoval) "EXPIRED_REMOVAL" else "ADJUSTMENT", reason)
                     }
                 },
-                enabled = !busy && (deltaText.toLongOrNull() ?: 0L) != 0L && reason.trim().length >= 3
+                enabled = !busy && (effectiveDelta ?: 0L) != 0L && reason.trim().length >= 3,
+                modifier = Modifier.testTag("confirm_adjust_batch_btn")
             ) { Text("Commit Ledger") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } }

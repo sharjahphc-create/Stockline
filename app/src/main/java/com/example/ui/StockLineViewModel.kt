@@ -436,7 +436,8 @@ class StockLineViewModel(
         sku: String, barcode: String, name: String, description: String, category: String,
         unit: String, purchaseCostMinor: Long, sellingPriceMinor: Long, minStockLevel: Long,
         taxExempt: Boolean, taxCategory: String = if (taxExempt) "EXEMPT" else "STANDARD",
-        customTaxRateBps: Long = 0L, onDone: () -> Unit = {}
+        customTaxRateBps: Long = 0L, packUnit: String = "", unitsPerPack: Long = 0L,
+        onDone: () -> Unit = {}
     ) {
         val data = currentData() ?: return
         val bizId = data.activeBusiness?.id ?: return
@@ -455,7 +456,9 @@ class StockLineViewModel(
                 taxExempt = taxExempt,
                 actorRole = data.currentRole,
                 taxCategory = taxCategory,
-                customTaxRateBps = customTaxRateBps
+                customTaxRateBps = customTaxRateBps,
+                packUnit = packUnit,
+                unitsPerPack = unitsPerPack
             )
         }
     }
@@ -465,7 +468,8 @@ class StockLineViewModel(
         category: String, unit: String, purchaseCostMinor: Long, sellingPriceMinor: Long,
         minStockLevel: Long, taxExempt: Boolean, archived: Boolean,
         taxCategory: String = if (taxExempt) "EXEMPT" else "STANDARD",
-        customTaxRateBps: Long = 0L, onDone: () -> Unit = {}
+        customTaxRateBps: Long = 0L, packUnit: String = product.packUnit,
+        unitsPerPack: Long = product.unitsPerPack, onDone: () -> Unit = {}
     ) {
         val data = currentData() ?: return
         val bizId = data.activeBusiness?.id ?: return
@@ -486,7 +490,9 @@ class StockLineViewModel(
                 archived = archived,
                 actorRole = data.currentRole,
                 taxCategory = taxCategory,
-                customTaxRateBps = customTaxRateBps
+                customTaxRateBps = customTaxRateBps,
+                packUnit = packUnit,
+                unitsPerPack = unitsPerPack
             )
         }
     }
