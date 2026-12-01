@@ -1,0 +1,544 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile storing display details and active workspace selection.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "activeBusinessId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "BusinessLink": {
+      "title": "BusinessLink",
+      "description": "User-scoped index of businesses the user belongs to for fast workspace switching.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "businessName": { "type": "string" },
+        "role": { "type": "string", "enum": ["OWNER", "ADMIN", "USER"] },
+        "currencyCode": { "type": "string" },
+        "status": { "type": "string", "enum": ["ACTIVE", "DEACTIVATED"] },
+        "demoWorkspace": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "businessName", "role", "currencyCode", "status", "demoWorkspace", "createdAt", "updatedAt"]
+    },
+    "InviteLookup": {
+      "title": "InviteLookup",
+      "description": "Code-keyed employee invite record without PII enabling invited staff to join a business.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "businessName": { "type": "string" },
+        "role": { "type": "string", "enum": ["ADMIN", "USER"] },
+        "active": { "type": "boolean" },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "businessName", "role", "active", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "Business": {
+      "title": "Business",
+      "description": "Tenant business configuration including currency, tax rules, document prefixes, and ownership.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "ownerEmail": { "type": "string" },
+        "country": { "type": "string" },
+        "currencyCode": { "type": "string" },
+        "currencySymbol": { "type": "string" },
+        "address": { "type": "string" },
+        "phone": { "type": "string" },
+        "email": { "type": "string" },
+        "taxRegistrationNumber": { "type": "string" },
+        "taxEnabled": { "type": "boolean" },
+        "taxName": { "type": "string" },
+        "taxRateBps": { "type": "integer" },
+        "taxInclusive": { "type": "boolean" },
+        "invoicePrefix": { "type": "string" },
+        "deliveryPrefix": { "type": "string" },
+        "creditNotePrefix": { "type": "string" },
+        "poPrefix": { "type": "string" },
+        "nextInvoiceSeq": { "type": "integer" },
+        "nextDeliverySeq": { "type": "integer" },
+        "nextCreditNoteSeq": { "type": "integer" },
+        "nextPoSeq": { "type": "integer" },
+        "dateFormat": { "type": "string" },
+        "timeZone": { "type": "string" },
+        "language": { "type": "string" },
+        "defaultUnit": { "type": "string" },
+        "invoiceFooter": { "type": "string" },
+        "status": { "type": "string", "enum": ["ACTIVE", "CLOSED"] },
+        "demoWorkspace": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name", "ownerUid", "ownerEmail", "country", "currencyCode", "currencySymbol",
+        "address", "phone", "email", "taxRegistrationNumber", "taxEnabled", "taxName",
+        "taxRateBps", "taxInclusive", "invoicePrefix", "deliveryPrefix", "creditNotePrefix",
+        "poPrefix", "nextInvoiceSeq", "nextDeliverySeq", "nextCreditNoteSeq", "nextPoSeq",
+        "dateFormat", "timeZone", "language", "defaultUnit", "invoiceFooter", "status",
+        "demoWorkspace", "createdAt", "updatedAt"
+      ]
+    },
+    "BusinessMember": {
+      "title": "BusinessMember",
+      "description": "Authoritative RBAC membership record scoped to a business.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "role": { "type": "string", "enum": ["OWNER", "ADMIN", "USER"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "DEACTIVATED"] },
+        "createdByUid": { "type": "string" },
+        "inviteCode": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "userId", "displayName", "email", "role", "status", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Business product SKU with pricing in minor units and ledger-maintained stock.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "sku": { "type": "string" },
+        "barcode": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "category": { "type": "string" },
+        "unit": { "type": "string" },
+        "purchaseCostMinor": { "type": "integer" },
+        "sellingPriceMinor": { "type": "integer" },
+        "minStockLevel": { "type": "integer" },
+        "currentStock": { "type": "integer" },
+        "taxCategory": { "type": "string" },
+        "taxExempt": { "type": "boolean" },
+        "imageUrl": { "type": "string" },
+        "archived": { "type": "boolean" },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "businessId", "sku", "barcode", "name", "description", "category", "unit",
+        "purchaseCostMinor", "sellingPriceMinor", "minStockLevel", "currentStock",
+        "taxCategory", "taxExempt", "imageUrl", "archived", "createdByUid", "createdAt", "updatedAt"
+      ]
+    },
+    "Batch": {
+      "title": "Batch",
+      "description": "Received inventory batch with expiry tracking for FEFO allocation.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "productId": { "type": "string" },
+        "productName": { "type": "string" },
+        "batchNumber": { "type": "string" },
+        "manufacturingEpochMillis": { "type": "integer" },
+        "expiryEpochMillis": { "type": "integer" },
+        "receivedQty": { "type": "integer" },
+        "remainingQty": { "type": "integer" },
+        "unitCostMinor": { "type": "integer" },
+        "supplierId": { "type": "string" },
+        "purchaseOrderId": { "type": "string" },
+        "status": { "type": "string", "enum": ["ACTIVE", "DEPLETED", "EXPIRED", "QUARANTINED"] },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "businessId", "productId", "productName", "batchNumber", "manufacturingEpochMillis",
+        "expiryEpochMillis", "receivedQty", "remainingQty", "unitCostMinor", "supplierId",
+        "purchaseOrderId", "status", "createdByUid", "createdAt", "updatedAt"
+      ]
+    },
+    "StockMovement": {
+      "title": "StockMovement",
+      "description": "Immutable append-only stock movement ledger entry.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "productId": { "type": "string" },
+        "productName": { "type": "string" },
+        "batchId": { "type": "string" },
+        "batchNumber": { "type": "string" },
+        "movementType": { "type": "string", "enum": ["RECEIVE", "DELIVERY", "ADJUSTMENT", "RETURN_RESTOCK", "RETURN_DISCARD", "EXPIRED_REMOVAL", "REVERSAL"] },
+        "quantityDelta": { "type": "integer" },
+        "balanceAfter": { "type": "integer" },
+        "unitCostMinor": { "type": "integer" },
+        "referenceType": { "type": "string" },
+        "referenceId": { "type": "string" },
+        "reason": { "type": "string" },
+        "actorUid": { "type": "string" },
+        "actorName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "businessId", "productId", "productName", "batchId", "batchNumber", "movementType",
+        "quantityDelta", "balanceAfter", "unitCostMinor", "referenceType", "referenceId",
+        "reason", "actorUid", "actorName", "createdAt"
+      ]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Shop or wholesale customer account with credit limit and balance tracking.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "name": { "type": "string" },
+        "contactPerson": { "type": "string" },
+        "phone": { "type": "string" },
+        "email": { "type": "string" },
+        "address": { "type": "string" },
+        "creditLimitMinor": { "type": "integer" },
+        "outstandingBalanceMinor": { "type": "integer" },
+        "customDiscountBps": { "type": "integer" },
+        "priceTier": { "type": "string" },
+        "paymentTermsDays": { "type": "integer" },
+        "archived": { "type": "boolean" },
+        "lastActivityEpochMillis": { "type": "integer" },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "businessId", "name", "contactPerson", "phone", "email", "address",
+        "creditLimitMinor", "outstandingBalanceMinor", "customDiscountBps", "priceTier",
+        "paymentTermsDays", "archived", "lastActivityEpochMillis", "createdByUid", "createdAt", "updatedAt"
+      ]
+    },
+    "Delivery": {
+      "title": "Delivery",
+      "description": "Delivery note and tax invoice with preserved historical pricing and batch allocations.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "deliveryNumber": { "type": "string" },
+        "invoiceNumber": { "type": "string" },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "customerPhone": { "type": "string" },
+        "customerAddress": { "type": "string" },
+        "deliveryEpochMillis": { "type": "integer" },
+        "dueEpochMillis": { "type": "integer" },
+        "status": { "type": "string", "enum": ["DELIVERED", "PARTIAL", "REVERSED"] },
+        "paymentStatus": { "type": "string", "enum": ["UNPAID", "PARTIAL", "PAID", "CREDITED"] },
+        "subtotalMinor": { "type": "integer" },
+        "discountMinor": { "type": "integer" },
+        "taxMinor": { "type": "integer" },
+        "totalMinor": { "type": "integer" },
+        "cogsMinor": { "type": "integer" },
+        "paidAmountMinor": { "type": "integer" },
+        "creditedAmountMinor": { "type": "integer" },
+        "balanceDueMinor": { "type": "integer" },
+        "taxName": { "type": "string" },
+        "taxRateBps": { "type": "integer" },
+        "taxInclusive": { "type": "boolean" },
+        "currencyCode": { "type": "string" },
+        "notes": { "type": "string" },
+        "items": { "type": "array" },
+        "idempotencyKey": { "type": "string" },
+        "createdByUid": { "type": "string" },
+        "createdByName": { "type": "string" },
+        "reversedByUid": { "type": "string" },
+        "reversalReason": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "businessId", "deliveryNumber", "invoiceNumber", "customerId", "customerName",
+        "customerPhone", "customerAddress", "deliveryEpochMillis", "dueEpochMillis", "status",
+        "paymentStatus", "subtotalMinor", "discountMinor", "taxMinor", "totalMinor", "cogsMinor",
+        "paidAmountMinor", "creditedAmountMinor", "balanceDueMinor", "taxName", "taxRateBps",
+        "taxInclusive", "currencyCode", "notes", "items", "idempotencyKey", "createdByUid",
+        "createdByName", "createdAt", "updatedAt"
+      ]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Customer payment record with invoice allocation and reversal tracking.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "deliveryId": { "type": "string" },
+        "invoiceNumber": { "type": "string" },
+        "amountMinor": { "type": "integer" },
+        "method": { "type": "string", "enum": ["CASH", "BANK_TRANSFER", "CHECK", "MOBILE_MONEY", "CARD"] },
+        "reference": { "type": "string" },
+        "notes": { "type": "string" },
+        "paymentEpochMillis": { "type": "integer" },
+        "status": { "type": "string", "enum": ["POSTED", "REVERSED"] },
+        "idempotencyKey": { "type": "string" },
+        "recordedByUid": { "type": "string" },
+        "recordedByName": { "type": "string" },
+        "reversedByUid": { "type": "string" },
+        "reversalReason": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "businessId", "customerId", "customerName", "deliveryId", "invoiceNumber",
+        "amountMinor", "method", "reference", "notes", "paymentEpochMillis", "status",
+        "idempotencyKey", "recordedByUid", "recordedByName", "createdAt", "updatedAt"
+      ]
+    },
+    "Supplier": {
+      "title": "Supplier",
+      "description": "Vendor or wholesale supplier profile.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "name": { "type": "string" },
+        "contactPerson": { "type": "string" },
+        "phone": { "type": "string" },
+        "email": { "type": "string" },
+        "address": { "type": "string" },
+        "totalPurchasedMinor": { "type": "integer" },
+        "totalPaidMinor": { "type": "integer" },
+        "archived": { "type": "boolean" },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "businessId", "name", "contactPerson", "phone", "email", "address",
+        "totalPurchasedMinor", "totalPaidMinor", "archived", "createdByUid", "createdAt", "updatedAt"
+      ]
+    },
+    "PurchaseOrder": {
+      "title": "PurchaseOrder",
+      "description": "Stock purchase order and goods receipt record.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "poNumber": { "type": "string" },
+        "supplierId": { "type": "string" },
+        "supplierName": { "type": "string" },
+        "status": { "type": "string", "enum": ["ORDERED", "RECEIVED", "CANCELLED"] },
+        "totalCostMinor": { "type": "integer" },
+        "paidMinor": { "type": "integer" },
+        "paymentMethod": { "type": "string" },
+        "paymentReference": { "type": "string" },
+        "notes": { "type": "string" },
+        "items": { "type": "array" },
+        "orderEpochMillis": { "type": "integer" },
+        "receivedEpochMillis": { "type": "integer" },
+        "createdByUid": { "type": "string" },
+        "createdByName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "businessId", "poNumber", "supplierId", "supplierName", "status", "totalCostMinor",
+        "paidMinor", "paymentMethod", "paymentReference", "notes", "items",
+        "orderEpochMillis", "receivedEpochMillis", "createdByUid", "createdByName", "createdAt", "updatedAt"
+      ]
+    },
+    "ProductReturn": {
+      "title": "ProductReturn",
+      "description": "Customer product return requiring explicit restock approval before re-entering sellable stock.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "deliveryId": { "type": "string" },
+        "invoiceNumber": { "type": "string" },
+        "productId": { "type": "string" },
+        "productName": { "type": "string" },
+        "batchId": { "type": "string" },
+        "batchNumber": { "type": "string" },
+        "quantity": { "type": "integer" },
+        "unitPriceMinor": { "type": "integer" },
+        "totalCreditMinor": { "type": "integer" },
+        "reasonType": { "type": "string", "enum": ["DAMAGED", "EXPIRED", "WRONG_ITEM", "CUSTOMER_RETURN"] },
+        "reasonNotes": { "type": "string" },
+        "restockStatus": { "type": "string", "enum": ["PENDING_APPROVAL", "RESTOCKED", "DISCARDED"] },
+        "creditNoteId": { "type": "string" },
+        "createdByUid": { "type": "string" },
+        "createdByName": { "type": "string" },
+        "approvedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "businessId", "customerId", "customerName", "deliveryId", "invoiceNumber", "productId",
+        "productName", "batchId", "batchNumber", "quantity", "unitPriceMinor", "totalCreditMinor",
+        "reasonType", "reasonNotes", "restockStatus", "creditNoteId", "createdByUid",
+        "createdByName", "approvedByUid", "createdAt", "updatedAt"
+      ]
+    },
+    "CreditNote": {
+      "title": "CreditNote",
+      "description": "Immutable customer credit note adjusting receivable balances.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "creditNoteNumber": { "type": "string" },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "deliveryId": { "type": "string" },
+        "returnId": { "type": "string" },
+        "amountMinor": { "type": "integer" },
+        "reason": { "type": "string" },
+        "currencyCode": { "type": "string" },
+        "issuedByUid": { "type": "string" },
+        "issuedByName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "businessId", "creditNoteNumber", "customerId", "customerName", "deliveryId",
+        "returnId", "amountMinor", "reason", "currencyCode", "issuedByUid", "issuedByName", "createdAt"
+      ]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable append-only operational and financial audit log.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "actorUid": { "type": "string" },
+        "actorName": { "type": "string" },
+        "actorRole": { "type": "string", "enum": ["OWNER", "ADMIN", "USER"] },
+        "action": { "type": "string" },
+        "entityType": { "type": "string" },
+        "entityId": { "type": "string" },
+        "summary": { "type": "string" },
+        "beforeSummary": { "type": "string" },
+        "afterSummary": { "type": "string" },
+        "referenceId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "businessId", "actorUid", "actorName", "actorRole", "action", "entityType",
+        "entityId", "summary", "beforeSummary", "afterSummary", "referenceId", "createdAt"
+      ]
+    },
+    "BackupRecord": {
+      "title": "BackupRecord",
+      "description": "Owner-only encrypted backup metadata and verification history.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "backupType": { "type": "string", "enum": ["MANUAL", "PRE_RESTORE", "SCHEDULED"] },
+        "destination": { "type": "string" },
+        "status": { "type": "string", "enum": ["COMPLETED", "VERIFIED", "FAILED"] },
+        "encrypted": { "type": "boolean" },
+        "sha256Checksum": { "type": "string" },
+        "recordCount": { "type": "integer" },
+        "sizeBytes": { "type": "integer" },
+        "notes": { "type": "string" },
+        "createdByUid": { "type": "string" },
+        "createdByName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "businessId", "backupType", "destination", "status", "encrypted",
+        "sha256Checksum", "recordCount", "sizeBytes", "notes", "createdByUid", "createdByName", "createdAt"
+      ]
+    },
+    "IdempotencyKey": {
+      "title": "IdempotencyKey",
+      "description": "Deduplication guard preventing duplicate delivery or payment commits.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "operation": { "type": "string" },
+        "referenceId": { "type": "string" },
+        "actorUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "operation", "referenceId", "actorUid", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile document owned by userId."
+    },
+    "/users/{userId}/business_links/{businessId}": {
+      "schema": { "$ref": "#/entities/BusinessLink" },
+      "description": "Businesses linked to a user."
+    },
+    "/invite_lookup/{inviteCode}": {
+      "schema": { "$ref": "#/entities/InviteLookup" },
+      "description": "Non-PII invite code resolution map."
+    },
+    "/businesses/{businessId}": {
+      "schema": { "$ref": "#/entities/Business" },
+      "description": "Tenant business root document."
+    },
+    "/businesses/{businessId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/BusinessMember" },
+      "description": "Tenant RBAC members."
+    },
+    "/businesses/{businessId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Tenant products catalog."
+    },
+    "/businesses/{businessId}/batches/{batchId}": {
+      "schema": { "$ref": "#/entities/Batch" },
+      "description": "Tenant inventory batches for FEFO tracking."
+    },
+    "/businesses/{businessId}/stock_movements/{movementId}": {
+      "schema": { "$ref": "#/entities/StockMovement" },
+      "description": "Tenant append-only stock movement ledger."
+    },
+    "/businesses/{businessId}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Tenant shops and customer accounts."
+    },
+    "/businesses/{businessId}/deliveries/{deliveryId}": {
+      "schema": { "$ref": "#/entities/Delivery" },
+      "description": "Tenant delivery notes and invoices."
+    },
+    "/businesses/{businessId}/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Tenant customer payments."
+    },
+    "/businesses/{businessId}/suppliers/{supplierId}": {
+      "schema": { "$ref": "#/entities/Supplier" },
+      "description": "Tenant suppliers."
+    },
+    "/businesses/{businessId}/purchase_orders/{poId}": {
+      "schema": { "$ref": "#/entities/PurchaseOrder" },
+      "description": "Tenant purchase orders and receipts."
+    },
+    "/businesses/{businessId}/returns/{returnId}": {
+      "schema": { "$ref": "#/entities/ProductReturn" },
+      "description": "Tenant customer product returns."
+    },
+    "/businesses/{businessId}/credit_notes/{creditNoteId}": {
+      "schema": { "$ref": "#/entities/CreditNote" },
+      "description": "Tenant customer credit notes."
+    },
+    "/businesses/{businessId}/audit_logs/{auditId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Tenant append-only audit trail."
+    },
+    "/businesses/{businessId}/backups/{backupId}": {
+      "schema": { "$ref": "#/entities/BackupRecord" },
+      "description": "Tenant Owner-only encrypted backup history."
+    },
+    "/businesses/{businessId}/idempotency_keys/{keyId}": {
+      "schema": { "$ref": "#/entities/IdempotencyKey" },
+      "description": "Tenant transaction idempotency keys."
+    }
+  }
+}

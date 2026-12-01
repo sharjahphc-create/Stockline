@@ -1,0 +1,6 @@
+{
+  "name": "StockLine",
+  "description": "Multi-tenant inventory, FEFO batch tracking, delivery note, and customer account management app for distributors and wholesalers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

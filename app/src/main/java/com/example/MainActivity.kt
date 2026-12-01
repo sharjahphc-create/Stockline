@@ -1,0 +1,406 @@
+package com.example
+
+import android.app.Application
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.LocalShipping
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.LocalShipping
+import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.Storefront
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.data.BackupRepository
+import com.example.data.BusinessRepository
+import com.example.data.InventoryRepository
+import com.example.data.OperationsRepository
+import com.example.data.ThemePreferences
+import com.example.data.authStateFlow
+import com.example.data.signOutSafely
+import com.example.ui.StockLineViewModel
+import com.example.ui.UiState
+import com.example.ui.WorkspaceData
+import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.DeactivatedAccessScreen
+import com.example.ui.screens.DeliveriesScreen
+import com.example.ui.screens.InventoryScreen
+import com.example.ui.screens.MoreHubScreen
+import com.example.ui.screens.ShopsScreen
+import com.example.ui.screens.WorkspaceSetupScreen
+import com.example.ui.theme.StockLineTheme
+import com.example.ui.theme.ThemeMode
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            val context = LocalContext.current
+            val themePrefs = remember(context) { ThemePreferences(context.applicationContext) }
+            val themeMode by themePrefs.themeMode.collectAsState(initial = ThemeMode.SYSTEM)
+            val scope = rememberCoroutineScope()
+
+            StockLineTheme(themeMode = themeMode) {
+                AppContent(
+                    themeMode = themeMode,
+                    onSetThemeMode = { newMode ->
+                        scope.launch { themePrefs.setThemeMode(newMode) }
+                    }
+                )
+            }
+        }
+    }
+}
+
+private enum class MainTab(
+    val adminLabel: String,
+    val userLabel: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val testTag: String
+) {
+    DASHBOARD("Dashboard", "Home", Icons.Filled.Dashboard, Icons.Outlined.Dashboard, "nav_dashboard"),
+    INVENTORY("Inventory", "Stock", Icons.Filled.Inventory2, Icons.Outlined.Inventory2, "nav_inventory"),
+    SHOPS("Shops", "Shops", Icons.Filled.Storefront, Icons.Outlined.Storefront, "nav_shops"),
+    DELIVERIES("Deliveries", "Deliveries", Icons.Filled.LocalShipping, Icons.Outlined.LocalShipping, "nav_deliveries"),
+    MORE("More", "Account", Icons.Filled.Menu, Icons.Outlined.Menu, "nav_more")
+}
+
+@Composable
+private fun AppContent(
+    themeMode: ThemeMode,
+    onSetThemeMode: (ThemeMode) -> Unit
+) {
+    val authStateFlow = remember { Firebase.auth.authStateFlow() }
+    val currentUser by authStateFlow.collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+
+    if (currentUser == null) {
+        AuthScreen(onAuthSuccess = { /* authStateFlow updates reactively */ })
+    } else {
+        val uid = currentUser!!.uid
+        key(uid) {
+            StockLineAuthenticatedShell(
+                uid = uid,
+                displayName = currentUser?.displayName?.takeIf { it.isNotBlank() }
+                    ?: currentUser?.email?.substringBefore("@")
+                    ?: "User",
+                themeMode = themeMode,
+                onSetThemeMode = onSetThemeMode
+            )
+        }
+    }
+}
+
+@Composable
+private fun StockLineAuthenticatedShell(
+    uid: String,
+    displayName: String,
+    themeMode: ThemeMode,
+    onSetThemeMode: (ThemeMode) -> Unit
+) {
+    val context = LocalContext.current
+    val app = context.applicationContext as Application
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    val viewModel: StockLineViewModel = viewModel(
+        key = uid,
+        factory = viewModelFactory {
+            initializer {
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                StockLineViewModel(
+                    businessRepo = BusinessRepository(db),
+                    inventoryRepo = InventoryRepository(db),
+                    operationsRepo = OperationsRepository(db),
+                    backupRepo = BackupRepository(db),
+                    currentUserId = uid
+                )
+            }
+        }
+    )
+
+    val uiState by viewModel.workspaceState.collectAsStateWithLifecycle()
+    val busy by viewModel.busy.collectAsStateWithLifecycle()
+    val banner by viewModel.banner.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+    var forceSetupOverlay by remember { mutableStateOf(false) }
+
+    LaunchedEffect(banner) {
+        val msg = banner ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(
+            message = msg.text,
+            duration = if (msg.isError) SnackbarDuration.Long else SnackbarDuration.Short
+        )
+        viewModel.clearBanner()
+    }
+
+    val performSignOut: () -> Unit = {
+        signOutSafely(credentialManager, scope)
+    }
+
+    when (val state = uiState) {
+        is UiState.Loading -> {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    CircularProgressIndicator()
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text("Syncing StockLine workspace...", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+        is UiState.Error -> {
+            Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Unable to load workspace", style = MaterialTheme.typography.titleLarge)
+                    Text(state.message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Button(onClick = performSignOut) { Text("Sign Out & Retry") }
+                }
+            }
+        }
+        is UiState.Success -> {
+            val data = state.data
+            val hasAnyBusiness = data.businessLinks.isNotEmpty()
+            val activeLink = data.businessLinks.firstOrNull { it.businessId == data.activeBusiness?.id }
+                ?: data.businessLinks.firstOrNull()
+
+            when {
+                !hasAnyBusiness || forceSetupOverlay -> {
+                    if (forceSetupOverlay && hasAnyBusiness) {
+                        BackHandler { forceSetupOverlay = false }
+                    }
+                    Scaffold(
+                        snackbarHost = {
+                            SnackbarHost(snackbarHostState) { snackbarData ->
+                                Snackbar(snackbarData = snackbarData)
+                            }
+                        }
+                    ) { _ ->
+                        WorkspaceSetupScreen(
+                            userDisplayName = data.userProfile?.displayName?.ifBlank { displayName } ?: displayName,
+                            busy = busy,
+                            onCreateBusiness = { name, country, curr, taxEn, taxName, taxBps, taxInc, addr, phone ->
+                                viewModel.createBusiness(name, country, curr, taxEn, taxName, taxBps, taxInc, addr, phone) {
+                                    forceSetupOverlay = false
+                                }
+                            },
+                            onLaunchDemo = {
+                                viewModel.launchDemoWorkspace { forceSetupOverlay = false }
+                            },
+                            onJoinInvite = { code ->
+                                viewModel.joinByInviteCode(code) { forceSetupOverlay = false }
+                            },
+                            onSignOut = performSignOut
+                        )
+                    }
+                }
+
+                data.selfMember != null && !data.selfMember.active() -> {
+                    DeactivatedAccessScreen(
+                        businessName = activeLink?.businessName ?: "this business",
+                        onSignOut = performSignOut
+                    )
+                }
+
+                data.activeBusiness == null -> {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator()
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text("Loading business ledger...", style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+
+                else -> {
+                    StockLineMainShell(
+                        data = data,
+                        viewModel = viewModel,
+                        busy = busy,
+                        snackbarHostState = snackbarHostState,
+                        themeMode = themeMode,
+                        onSetThemeMode = onSetThemeMode,
+                        onOpenWorkspaceSetup = { forceSetupOverlay = true },
+                        onSignOut = performSignOut
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StockLineMainShell(
+    data: WorkspaceData,
+    viewModel: StockLineViewModel,
+    busy: Boolean,
+    snackbarHostState: SnackbarHostState,
+    themeMode: ThemeMode,
+    onSetThemeMode: (ThemeMode) -> Unit,
+    onOpenWorkspaceSetup: () -> Unit,
+    onSignOut: () -> Unit
+) {
+    var selectedTab by remember { mutableStateOf(MainTab.DASHBOARD) }
+    var openDeliveryBuilderFlag by remember { mutableStateOf(false) }
+    var openQuickPaymentFlag by remember { mutableStateOf(false) }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 600.dp
+
+        Scaffold(
+            contentWindowInsets = WindowInsets.safeDrawing,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            bottomBar = {
+                if (!useRail) {
+                    NavigationBar {
+                        MainTab.entries.forEach { tab ->
+                            val selected = selectedTab == tab
+                            val label = if (data.isAdminOrOwner) tab.adminLabel else tab.userLabel
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { selectedTab = tab },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = label
+                                    )
+                                },
+                                label = { Text(label, maxLines = 1) },
+                                modifier = Modifier.testTag(tab.testTag)
+                            )
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Row(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                if (useRail) {
+                    NavigationRail(modifier = Modifier.fillMaxHeight()) {
+                        MainTab.entries.forEach { tab ->
+                            val selected = selectedTab == tab
+                            val label = if (data.isAdminOrOwner) tab.adminLabel else tab.userLabel
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { selectedTab = tab },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = label
+                                    )
+                                },
+                                label = { Text(label, maxLines = 1) },
+                                modifier = Modifier.testTag(tab.testTag)
+                            )
+                        }
+                    }
+                }
+
+                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    when (selectedTab) {
+                        MainTab.DASHBOARD -> DashboardScreen(
+                            data = data,
+                            currentUserId = viewModel.currentUserId,
+                            onNavigateInventory = { selectedTab = MainTab.INVENTORY },
+                            onNavigateShops = { selectedTab = MainTab.SHOPS },
+                            onNavigateDeliveries = { selectedTab = MainTab.DELIVERIES },
+                            onQuickNewDelivery = {
+                                openDeliveryBuilderFlag = true
+                                selectedTab = MainTab.DELIVERIES
+                            },
+                            onQuickRecordPayment = {
+                                openQuickPaymentFlag = true
+                                selectedTab = MainTab.SHOPS
+                            }
+                        )
+                        MainTab.INVENTORY -> InventoryScreen(
+                            data = data,
+                            viewModel = viewModel,
+                            busy = busy
+                        )
+                        MainTab.SHOPS -> ShopsScreen(
+                            data = data,
+                            viewModel = viewModel,
+                            busy = busy,
+                            openPaymentDialogImmediately = openQuickPaymentFlag,
+                            onConsumeQuickPaymentFlag = { openQuickPaymentFlag = false }
+                        )
+                        MainTab.DELIVERIES -> DeliveriesScreen(
+                            data = data,
+                            viewModel = viewModel,
+                            busy = busy,
+                            openBuilderImmediately = openDeliveryBuilderFlag,
+                            onConsumeQuickDeliveryFlag = { openDeliveryBuilderFlag = false }
+                        )
+                        MainTab.MORE -> MoreHubScreen(
+                            data = data,
+                            viewModel = viewModel,
+                            busy = busy,
+                            themeMode = themeMode,
+                            onSetThemeMode = onSetThemeMode,
+                            onOpenWorkspaceSetup = onOpenWorkspaceSetup,
+                            onSignOut = onSignOut
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
