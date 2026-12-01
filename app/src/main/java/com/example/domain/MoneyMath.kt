@@ -86,6 +86,7 @@ object MoneyMath {
             if (bd < BigDecimal.ZERO) return null
             bd.multiply(HUNDRED).setScale(0, RoundingMode.HALF_UP).longValueExact()
         } catch (_: Exception) {
+            // Returning null signals invalid numeric input to the caller for form validation.
             null
         }
     }
@@ -98,6 +99,7 @@ object MoneyMath {
             if (bd < BigDecimal.ZERO || bd > HUNDRED) return null
             bd.multiply(HUNDRED).setScale(0, RoundingMode.HALF_UP).intValueExact()
         } catch (_: Exception) {
+            // Returning null signals invalid percentage input to the caller for form validation.
             null
         }
     }

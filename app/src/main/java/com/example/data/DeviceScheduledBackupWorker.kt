@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import android.util.Log
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -18,6 +19,7 @@ import com.example.domain.BackupCrypto
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
 import org.json.JSONArray
 import org.json.JSONObject
@@ -136,16 +138,19 @@ class DeviceScheduledBackupWorker(
             )
             prefs.recordDeviceBackupRun("Completed (${totalRecords} records, this device only)", outFile.name)
             Result.success()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            val msg = "Device backup failed: ${e.message ?: "unknown error"}"
-            prefs.recordDeviceBackupRun(msg, "")
+            Log.e("DeviceBackupWorker", "Scheduled device backup failed for business $businessId", e)
+            val friendlyMsg = applicationContext.getString(R.string.error_device_backup_failed)
+            prefs.recordDeviceBackupRun(friendlyMsg, "")
             backupRepo.recordDeviceScheduledBackupResult(
                 businessId = businessId,
                 status = "FAILED",
                 checksum = "failed",
                 recordCount = 0L,
                 sizeBytes = 0L,
-                notes = msg
+                notes = friendlyMsg
             )
             Result.retry()
         }

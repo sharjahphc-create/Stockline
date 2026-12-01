@@ -19,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.AddBox
+import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FactCheck
 import androidx.compose.material.icons.outlined.Inventory2
@@ -57,6 +58,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.Batch
 import com.example.data.Product
@@ -82,6 +84,15 @@ fun InventoryScreen(
     busy: Boolean
 ) {
     val business = data.activeBusiness ?: return
+    val stockCountState by viewModel.stockCountState.collectAsStateWithLifecycle()
+    if (stockCountState.isOpen) {
+        StockCountScreen(
+            data = data,
+            state = stockCountState,
+            viewModel = viewModel
+        )
+        return
+    }
     val sym = business.currencySymbol
     val now = System.currentTimeMillis()
     val dayMs = 86_400_000L
@@ -217,6 +228,21 @@ fun InventoryScreen(
                             selected = filterLowStock,
                             onClick = { filterLowStock = !filterLowStock },
                             label = { Text(stringResource(R.string.inventory_filter_low_stock)) }
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = stockCountState.entries.isNotEmpty(),
+                            onClick = { viewModel.openStockCount() },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Outlined.Checklist,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = { Text(stringResource(R.string.stock_count_btn)) },
+                            modifier = Modifier.testTag("inventory_stock_count_btn")
                         )
                     }
                     if (data.isAdminOrOwner) {

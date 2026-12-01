@@ -6,6 +6,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -13,17 +16,23 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.LocalShipping
@@ -42,6 +51,8 @@ import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -65,8 +76,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.data.AndroidConnectivityObserver
 import com.example.data.BackupRepository
 import com.example.data.BusinessRepository
+import com.example.data.ConnectivityObserver
+import com.example.data.ErrorMessages
 import com.example.data.InventoryRepository
 import com.example.data.OperationsRepository
 import com.example.data.ThemePreferences
@@ -127,26 +141,74 @@ private enum class MainTab(
 }
 
 @Composable
+private fun OfflineStatusBanner(visible: Boolean) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = expandVertically(),
+        exit = shrinkVertically()
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.errorContainer,
+            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("offline_top_banner")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.CloudOff,
+                    contentDescription = stringResource(R.string.cd_offline_status),
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = stringResource(R.string.offline_top_banner),
+                    style = MaterialTheme.typography.labelMedium
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun AppContent(
     themeMode: ThemeMode,
     onSetThemeMode: (ThemeMode) -> Unit
 ) {
+    val context = LocalContext.current
+    val connectivityObserver = remember(context) { AndroidConnectivityObserver(context.applicationContext) }
+    val isOnline by connectivityObserver.isOnline.collectAsStateWithLifecycle(
+        initialValue = connectivityObserver.isOnlineNow()
+    )
     val authStateFlow = remember { Firebase.auth.authStateFlow() }
     val currentUser by authStateFlow.collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
 
-    if (currentUser == null) {
-        AuthScreen(onAuthSuccess = { /* authStateFlow updates reactively */ })
-    } else {
-        val uid = currentUser!!.uid
-        key(uid) {
-            StockLineAuthenticatedShell(
-                uid = uid,
-                displayName = currentUser?.displayName?.takeIf { it.isNotBlank() }
-                    ?: currentUser?.email?.substringBefore("@")
-                    ?: "User",
-                themeMode = themeMode,
-                onSetThemeMode = onSetThemeMode
-            )
+    Column(modifier = Modifier.fillMaxSize()) {
+        OfflineStatusBanner(visible = !isOnline)
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            if (currentUser == null) {
+                AuthScreen(onAuthSuccess = { /* authStateFlow updates reactively */ })
+            } else {
+                val uid = currentUser!!.uid
+                key(uid) {
+                    StockLineAuthenticatedShell(
+                        uid = uid,
+                        displayName = currentUser?.displayName?.takeIf { it.isNotBlank() }
+                            ?: currentUser?.email?.substringBefore("@")
+                            ?: "User",
+                        connectivityObserver = connectivityObserver,
+                        isOnline = isOnline,
+                        themeMode = themeMode,
+                        onSetThemeMode = onSetThemeMode
+                    )
+                }
+            }
         }
     }
 }
@@ -155,6 +217,8 @@ private fun AppContent(
 private fun StockLineAuthenticatedShell(
     uid: String,
     displayName: String,
+    connectivityObserver: ConnectivityObserver,
+    isOnline: Boolean,
     themeMode: ThemeMode,
     onSetThemeMode: (ThemeMode) -> Unit
 ) {
@@ -174,6 +238,10 @@ private fun StockLineAuthenticatedShell(
                     inventoryRepo = InventoryRepository(db),
                     operationsRepo = OperationsRepository(db),
                     backupRepo = BackupRepository(db),
+                    connectivityObserver = connectivityObserver,
+                    offlineActionMessage = app.getString(R.string.offline_action_blocked),
+                    networkErrorActionMessage = app.getString(R.string.network_error_action_failed),
+                    errorMessages = ErrorMessages.fromContext(app),
                     currentUserId = uid
                 )
             }
@@ -185,14 +253,19 @@ private fun StockLineAuthenticatedShell(
     val banner by viewModel.banner.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var forceSetupOverlay by remember { mutableStateOf(false) }
+    val retryLabel = stringResource(R.string.action_retry)
 
     LaunchedEffect(banner) {
         val msg = banner ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(
+        val result = snackbarHostState.showSnackbar(
             message = msg.text,
-            duration = if (msg.isError) SnackbarDuration.Long else SnackbarDuration.Short
+            actionLabel = if (msg.retryAction != null) retryLabel else null,
+            duration = if (msg.isError || msg.retryAction != null) SnackbarDuration.Long else SnackbarDuration.Short
         )
         viewModel.clearBanner()
+        if (result == SnackbarResult.ActionPerformed) {
+            msg.retryAction?.invoke()
+        }
     }
 
     val performSignOut: () -> Unit = {
@@ -289,6 +362,7 @@ private fun StockLineAuthenticatedShell(
                         data = data,
                         viewModel = viewModel,
                         busy = busy,
+                        isOnline = isOnline,
                         snackbarHostState = snackbarHostState,
                         themeMode = themeMode,
                         onSetThemeMode = onSetThemeMode,
@@ -306,6 +380,7 @@ private fun StockLineMainShell(
     data: WorkspaceData,
     viewModel: StockLineViewModel,
     busy: Boolean,
+    isOnline: Boolean,
     snackbarHostState: SnackbarHostState,
     themeMode: ThemeMode,
     onSetThemeMode: (ThemeMode) -> Unit,
@@ -320,7 +395,11 @@ private fun StockLineMainShell(
         val useRail = maxWidth >= 600.dp
 
         Scaffold(
-            contentWindowInsets = WindowInsets.safeDrawing,
+            contentWindowInsets = if (isOnline) {
+                WindowInsets.safeDrawing
+            } else {
+                WindowInsets.safeDrawing.exclude(WindowInsets.statusBars)
+            },
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
                 if (!useRail) {

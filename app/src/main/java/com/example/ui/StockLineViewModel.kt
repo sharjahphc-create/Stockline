@@ -30,9 +30,15 @@ import com.example.data.PurchaseOrderLineInput
 import com.example.data.ReturnReasonType
 import com.example.data.StockMovement
 import com.example.data.Supplier
+import com.example.data.ConnectivityObserver
+import com.example.data.ErrorMessages
 import com.example.data.UserProfile
 import com.example.data.friendlyErrorMessage
+import com.example.data.isNetworkError
 import com.example.domain.PlannedInvoiceAllocation
+import com.example.domain.ShortagePlanResult
+import com.example.domain.StockCountCalculator
+import com.example.domain.StockCountDiffLine
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -83,7 +89,34 @@ data class WorkspaceData(
 
 data class BannerMessage(
     val text: String,
-    val isError: Boolean = false
+    val isError: Boolean = false,
+    val retryAction: (() -> Unit)? = null,
+    val id: Long = System.nanoTime()
+)
+
+enum class StockCountStep {
+    COUNT,
+    REVIEW
+}
+
+sealed interface StockCountPostStatus {
+    data object Pending : StockCountPostStatus
+    data object Posting : StockCountPostStatus
+    data object Posted : StockCountPostStatus
+    data class Failed(val message: String) : StockCountPostStatus
+}
+
+data class StockCountState(
+    val businessId: String = "",
+    val isOpen: Boolean = false,
+    val step: StockCountStep = StockCountStep.COUNT,
+    val entries: Map<String, Long> = emptyMap(),
+    val surplusTargetBatchIds: Map<String, String> = emptyMap(),
+    val lineStatuses: Map<String, StockCountPostStatus> = emptyMap(),
+    val postedLineSnapshots: Map<String, StockCountDiffLine> = emptyMap(),
+    val isPosting: Boolean = false,
+    val processedCount: Int = 0,
+    val totalToPost: Int = 0
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -92,6 +125,10 @@ class StockLineViewModel(
     private val inventoryRepo: InventoryRepository,
     private val operationsRepo: OperationsRepository,
     private val backupRepo: BackupRepository,
+    private val connectivityObserver: ConnectivityObserver,
+    private val offlineActionMessage: String,
+    private val networkErrorActionMessage: String,
+    private val errorMessages: ErrorMessages,
     val currentUserId: String
 ) : ViewModel() {
 
@@ -106,9 +143,13 @@ class StockLineViewModel(
 
     private val _selectedBusinessIdOverride = MutableStateFlow<String?>(null)
 
+    private val _stockCountState = MutableStateFlow(StockCountState())
+    val stockCountState: StateFlow<StockCountState> = _stockCountState.asStateFlow()
+
     init {
         viewModelScope.launch {
             businessRepo.ensureUserProfile()
+                .onFailure { err -> showMessage(friendlyErrorMessage(err, errorMessages), isError = true) }
         }
     }
 
@@ -116,8 +157,8 @@ class StockLineViewModel(
         _banner.value = null
     }
 
-    fun showMessage(text: String, isError: Boolean = false) {
-        _banner.value = BannerMessage(text, isError)
+    fun showMessage(text: String, isError: Boolean = false, retryAction: (() -> Unit)? = null) {
+        _banner.value = BannerMessage(text = text, isError = isError, retryAction = retryAction)
     }
 
     private fun <T> Flow<T>.safeCatch(fallback: T): Flow<T> = catch { error ->
@@ -289,7 +330,7 @@ class StockLineViewModel(
             .filterIsInstance<FirebaseFirestoreException>()
             .firstOrNull()
         if (firestoreErr == null && error is CancellationException) throw error
-        emit(UiState.Error(friendlyErrorMessage(firestoreErr ?: error, "Failed to sync workspace.")))
+        emit(UiState.Error(friendlyErrorMessage(firestoreErr ?: error, errorMessages, errorMessages.workspaceSyncFailed)))
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000L),
@@ -301,8 +342,13 @@ class StockLineViewModel(
     private fun launchMutation(
         successMessage: String? = null,
         onSuccess: (() -> Unit)? = null,
+        requiresOnline: Boolean = false,
         block: suspend () -> Result<*>
     ) {
+        if (requiresOnline && !connectivityObserver.isOnlineNow()) {
+            showMessage(offlineActionMessage, isError = true)
+            return
+        }
         viewModelScope.launch {
             _busy.value = true
             try {
@@ -311,7 +357,15 @@ class StockLineViewModel(
                     if (successMessage != null) showMessage(successMessage, isError = false)
                     onSuccess?.invoke()
                 }.onFailure { err ->
-                    showMessage(friendlyErrorMessage(err), isError = true)
+                    if (requiresOnline && isNetworkError(err)) {
+                        showMessage(
+                            text = networkErrorActionMessage,
+                            isError = true,
+                            retryAction = { launchMutation(successMessage, onSuccess, requiresOnline, block) }
+                        )
+                    } else {
+                        showMessage(friendlyErrorMessage(err, errorMessages), isError = true)
+                    }
                 }
             } finally {
                 _busy.value = false
@@ -323,8 +377,10 @@ class StockLineViewModel(
 
     fun switchBusiness(businessId: String) {
         _selectedBusinessIdOverride.value = businessId
+        _stockCountState.value = StockCountState()
         viewModelScope.launch {
             businessRepo.setActiveBusiness(businessId)
+                .onFailure { err -> showMessage(friendlyErrorMessage(err, errorMessages), isError = true) }
         }
     }
 
@@ -441,7 +497,7 @@ class StockLineViewModel(
     ) {
         val data = currentData() ?: return
         val bizId = data.activeBusiness?.id ?: return
-        launchMutation("Received +$quantity ${product.unit} into batch $batchNumber.", onDone) {
+        launchMutation("Received +$quantity ${product.unit} into batch $batchNumber.", onDone, requiresOnline = true) {
             inventoryRepo.receiveStockBatch(
                 bizId, product, batchNumber, quantity, unitCostMinor, mfgMillis, expiryMillis,
                 reason = reason, actorRole = data.currentRole
@@ -455,8 +511,222 @@ class StockLineViewModel(
     ) {
         val data = currentData() ?: return
         val bizId = data.activeBusiness?.id ?: return
-        launchMutation("Stock ledger updated (${if (quantityDelta > 0) "+$quantityDelta" else "$quantityDelta"}).", onDone) {
+        launchMutation(
+            "Stock ledger updated (${if (quantityDelta > 0) "+$quantityDelta" else "$quantityDelta"}).",
+            onDone,
+            requiresOnline = true
+        ) {
             inventoryRepo.adjustBatchStock(bizId, product, batch, quantityDelta, movementType, reason, data.currentRole)
+        }
+    }
+
+    // --- Stock Count (Stocktake) Draft & Posting ---
+
+    fun openStockCount() {
+        val bizId = currentData()?.activeBusiness?.id ?: return
+        val current = _stockCountState.value
+        if (current.businessId == bizId) {
+            _stockCountState.value = current.copy(isOpen = true)
+        } else {
+            _stockCountState.value = StockCountState(businessId = bizId, isOpen = true)
+        }
+    }
+
+    fun closeStockCount() {
+        val current = _stockCountState.value
+        if (current.isPosting) return
+        _stockCountState.value = current.copy(isOpen = false, step = StockCountStep.COUNT)
+    }
+
+    fun setStockCountStep(step: StockCountStep) {
+        val current = _stockCountState.value
+        if (current.isPosting) return
+        _stockCountState.value = current.copy(step = step)
+    }
+
+    fun upsertStockCountLine(productId: String, countedQty: Long) {
+        val current = _stockCountState.value
+        if (current.isPosting || countedQty < 0L) return
+        _stockCountState.value = current.copy(
+            entries = StockCountCalculator.upsertEntry(current.entries, productId, countedQty),
+            lineStatuses = current.lineStatuses - productId,
+            postedLineSnapshots = current.postedLineSnapshots - productId
+        )
+    }
+
+    fun removeStockCountLine(productId: String) {
+        val current = _stockCountState.value
+        if (current.isPosting) return
+        _stockCountState.value = current.copy(
+            entries = current.entries - productId,
+            surplusTargetBatchIds = current.surplusTargetBatchIds - productId,
+            lineStatuses = current.lineStatuses - productId,
+            postedLineSnapshots = current.postedLineSnapshots - productId
+        )
+    }
+
+    fun selectSurplusTargetBatch(productId: String, batchId: String) {
+        val current = _stockCountState.value
+        if (current.isPosting) return
+        val clearedStatus = if (current.lineStatuses[productId] is StockCountPostStatus.Failed) {
+            current.lineStatuses - productId
+        } else {
+            current.lineStatuses
+        }
+        _stockCountState.value = current.copy(
+            surplusTargetBatchIds = current.surplusTargetBatchIds + (productId to batchId),
+            lineStatuses = clearedStatus
+        )
+    }
+
+    fun clearStockCountDraft() {
+        val current = _stockCountState.value
+        if (current.isPosting) return
+        _stockCountState.value = StockCountState(
+            businessId = current.businessId,
+            isOpen = current.isOpen,
+            step = StockCountStep.COUNT
+        )
+    }
+
+    fun postStockCountAdjustments(
+        reasonText: String,
+        insufficientBatchFormatter: (Long, Long) -> String,
+        noBatchesForSurplusMessage: String,
+        selectSurplusBatchMessage: String,
+        nothingToPostMessage: String,
+        allPostedFormatter: (Int) -> String,
+        partialFailFormatter: (Int, Int) -> String
+    ) {
+        val data = currentData() ?: return
+        val bizId = data.activeBusiness?.id ?: return
+        if (!data.isAdminOrOwner) {
+            showMessage(errorMessages.permissionDenied, isError = true)
+            return
+        }
+        if (!connectivityObserver.isOnlineNow()) {
+            showMessage(offlineActionMessage, isError = true)
+            return
+        }
+
+        val initialState = _stockCountState.value
+        if (initialState.isPosting) return
+
+        val liveSummary = StockCountCalculator.computeSummary(data.products, initialState.entries)
+        val pendingLines = liveSummary.differences.filter { line ->
+            initialState.lineStatuses[line.productId] != StockCountPostStatus.Posted
+        }
+        if (pendingLines.isEmpty()) {
+            showMessage(nothingToPostMessage, isError = false)
+            return
+        }
+
+        val initialSnapshots = initialState.postedLineSnapshots.toMutableMap()
+        val initialStatuses = initialState.lineStatuses.toMutableMap()
+        pendingLines.forEach { line ->
+            initialSnapshots[line.productId] = line
+            initialStatuses[line.productId] = StockCountPostStatus.Pending
+        }
+
+        _stockCountState.value = initialState.copy(
+            isPosting = true,
+            processedCount = 0,
+            totalToPost = pendingLines.size,
+            postedLineSnapshots = initialSnapshots,
+            lineStatuses = initialStatuses
+        )
+
+        viewModelScope.launch {
+            var succeeded = 0
+            var failed = 0
+            try {
+                pendingLines.forEachIndexed { idx, line ->
+                    val productId = line.productId
+                    _stockCountState.value = _stockCountState.value.copy(
+                        lineStatuses = _stockCountState.value.lineStatuses + (productId to StockCountPostStatus.Posting)
+                    )
+
+                    val liveData = currentData()
+                    val product = liveData?.products?.firstOrNull { it.id == productId }
+                    val productBatches = liveData?.batches?.filter { it.productId == productId }.orEmpty()
+
+                    val outcome: StockCountPostStatus = if (product == null) {
+                        StockCountPostStatus.Failed(errorMessages.notFound)
+                    } else if (line.difference < 0L) {
+                        val shortageQty = -line.difference
+                        when (val plan = StockCountCalculator.planShortageDeductions(productBatches, shortageQty)) {
+                            is ShortagePlanResult.InsufficientBatchStock -> {
+                                StockCountPostStatus.Failed(
+                                    insufficientBatchFormatter(plan.requestedShortage, plan.availableInBatches)
+                                )
+                            }
+                            is ShortagePlanResult.Ready -> {
+                                var sliceError: String? = null
+                                for (slice in plan.slices) {
+                                    val batch = productBatches.firstOrNull { it.id == slice.batchId }
+                                    if (batch == null) {
+                                        sliceError = errorMessages.notFound
+                                        break
+                                    }
+                                    val res = inventoryRepo.adjustBatchStock(
+                                        businessId = bizId,
+                                        product = product,
+                                        batch = batch,
+                                        quantityDelta = -slice.deductQty,
+                                        movementType = "ADJUSTMENT",
+                                        reason = reasonText,
+                                        actorRole = data.currentRole
+                                    )
+                                    res.onFailure { err ->
+                                        sliceError = friendlyErrorMessage(err, errorMessages)
+                                    }
+                                    if (sliceError != null) break
+                                }
+                                if (sliceError == null) StockCountPostStatus.Posted
+                                else StockCountPostStatus.Failed(sliceError)
+                            }
+                        }
+                    } else {
+                        val selectedBatchId = _stockCountState.value.surplusTargetBatchIds[productId]
+                        val targetBatch = productBatches.firstOrNull { it.id == selectedBatchId }
+                        when {
+                            productBatches.isEmpty() -> StockCountPostStatus.Failed(noBatchesForSurplusMessage)
+                            targetBatch == null -> StockCountPostStatus.Failed(selectSurplusBatchMessage)
+                            else -> {
+                                val res = inventoryRepo.adjustBatchStock(
+                                    businessId = bizId,
+                                    product = product,
+                                    batch = targetBatch,
+                                    quantityDelta = line.difference,
+                                    movementType = "ADJUSTMENT",
+                                    reason = reasonText,
+                                    actorRole = data.currentRole
+                                )
+                                res.fold(
+                                    onSuccess = { StockCountPostStatus.Posted },
+                                    onFailure = { err ->
+                                        StockCountPostStatus.Failed(friendlyErrorMessage(err, errorMessages))
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    if (outcome == StockCountPostStatus.Posted) succeeded++ else failed++
+                    _stockCountState.value = _stockCountState.value.copy(
+                        processedCount = idx + 1,
+                        lineStatuses = _stockCountState.value.lineStatuses + (productId to outcome)
+                    )
+                }
+            } finally {
+                _stockCountState.value = _stockCountState.value.copy(isPosting = false)
+            }
+
+            if (failed == 0) {
+                showMessage(allPostedFormatter(succeeded), isError = false)
+            } else {
+                showMessage(partialFailFormatter(succeeded, failed), isError = true)
+            }
         }
     }
 
@@ -501,7 +771,7 @@ class StockLineViewModel(
     ) {
         val data = currentData() ?: return
         val biz = data.activeBusiness ?: return
-        launchMutation("Delivery & invoice committed atomically with FEFO batch deduction.", onDone) {
+        launchMutation("Delivery & invoice committed atomically with FEFO batch deduction.", onDone, requiresOnline = true) {
             operationsRepo.createAtomicDelivery(
                 business = biz,
                 customer = customer,
@@ -518,7 +788,7 @@ class StockLineViewModel(
     fun reverseDelivery(delivery: Delivery, reason: String, onDone: () -> Unit = {}) {
         val data = currentData() ?: return
         val bizId = data.activeBusiness?.id ?: return
-        launchMutation("Delivery ${delivery.deliveryNumber} reversed & stock restored via ledger.", onDone) {
+        launchMutation("Delivery ${delivery.deliveryNumber} reversed & stock restored via ledger.", onDone, requiresOnline = true) {
             operationsRepo.reverseDelivery(bizId, delivery, reason, data.currentRole)
         }
     }
@@ -535,7 +805,7 @@ class StockLineViewModel(
     ) {
         val data = currentData() ?: return
         val bizId = data.activeBusiness?.id ?: return
-        launchMutation("Payment recorded and customer balance updated.", onDone) {
+        launchMutation("Payment recorded and customer balance updated.", onDone, requiresOnline = true) {
             operationsRepo.recordAtomicPayment(
                 bizId, customer, targetDelivery, amountMinor, method, reference, notes, idempotencyKey, data.currentRole
             )
@@ -560,7 +830,7 @@ class StockLineViewModel(
         } else {
             "Payment recorded and customer balance updated."
         }
-        launchMutation(msg, onDone) {
+        launchMutation(msg, onDone, requiresOnline = true) {
             operationsRepo.recordMultiInvoicePayment(
                 businessId = bizId,
                 customer = customer,
@@ -602,7 +872,8 @@ class StockLineViewModel(
         val biz = data.activeBusiness ?: return
         launchMutation(
             if (receiveImmediately) "Purchase received into batches & stock ledger." else "Purchase order created.",
-            onDone
+            onDone,
+            requiresOnline = true
         ) {
             operationsRepo.createAndReceivePurchaseOrder(
                 biz, supplier, lines, receiveImmediately, paidMinor, paymentMethod, paymentReference, notes, data.currentRole
@@ -637,7 +908,8 @@ class StockLineViewModel(
         val biz = data.activeBusiness ?: return
         launchMutation(
             if (approveRestock) "Return restocked & Credit Note issued." else "Return discarded & Credit Note issued.",
-            onDone
+            onDone,
+            requiresOnline = true
         ) {
             operationsRepo.processReturnDecision(biz, productReturn, approveRestock, data.currentRole)
         }
@@ -656,7 +928,7 @@ class StockLineViewModel(
                         _lastInviteCode.value = code
                         showMessage("Invite code $code generated for $role.")
                     }
-                    .onFailure { showMessage(friendlyErrorMessage(it), isError = true) }
+                    .onFailure { showMessage(friendlyErrorMessage(it, errorMessages), isError = true) }
             } finally {
                 _busy.value = false
             }
@@ -674,7 +946,7 @@ class StockLineViewModel(
     fun transferOwnership(targetAdmin: BusinessMember, onDone: () -> Unit = {}) {
         val data = currentData() ?: return
         val bizId = data.activeBusiness?.id ?: return
-        launchMutation("Primary ownership transferred to ${targetAdmin.displayName}.", onDone) {
+        launchMutation("Primary ownership transferred to ${targetAdmin.displayName}.", onDone, requiresOnline = true) {
             businessRepo.transferOwnership(bizId, targetAdmin)
         }
     }
@@ -752,7 +1024,7 @@ class StockLineViewModel(
                     showMessage("Manual encrypted backup file ready (${result.recordCount} records). Save it using the Android file picker.")
                     onEncryptedReady(result)
                 }.onFailure { err ->
-                    showMessage(friendlyErrorMessage(err), isError = true)
+                    showMessage(friendlyErrorMessage(err, errorMessages), isError = true)
                 }
             } finally {
                 _busy.value = false
@@ -768,7 +1040,12 @@ class StockLineViewModel(
             try {
                 backupRepo.verifyAndRestoreSettingsOnly(biz, envelopeJson, passphrase)
                     .onSuccess { msg -> showMessage(msg) }
-                    .onFailure { err -> showMessage(friendlyErrorMessage(err, "Decryption or verification failed."), isError = true) }
+                    .onFailure { err ->
+                        showMessage(
+                            friendlyErrorMessage(err, errorMessages, errorMessages.backupDecryptFailed),
+                            isError = true
+                        )
+                    }
             } finally {
                 _busy.value = false
             }

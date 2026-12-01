@@ -1,7 +1,10 @@
 package com.example
 
 import com.example.data.Batch
+import com.example.data.ErrorMessages
 import com.example.data.Product
+import com.example.data.friendlyErrorMessage
+import com.example.data.isNetworkError
 import com.example.domain.BackupCrypto
 import com.example.domain.BatchCandidate
 import com.example.domain.FefoAllocationResult
@@ -9,7 +12,10 @@ import com.example.domain.FefoAllocator
 import com.example.domain.MoneyMath
 import com.example.domain.OpenInvoiceCandidate
 import com.example.domain.PaymentAllocator
+import com.example.domain.ShortagePlanResult
 import com.example.domain.SpreadsheetExporter
+import com.example.domain.StockCountCalculator
+import com.example.domain.StockCountDiffKind
 import com.example.domain.StockReconciler
 import com.example.domain.TaxCategory
 import org.junit.Assert.assertEquals
@@ -18,6 +24,8 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
+import java.io.IOException
+import java.net.UnknownHostException
 import java.util.zip.ZipInputStream
 
 class StockLineCoreTest {
@@ -285,5 +293,109 @@ class StockLineCoreTest {
             wrongPassFailed = true
         }
         assertTrue("Wrong passphrase must fail AES-GCM authentication", wrongPassFailed)
+    }
+
+    @Test
+    fun isNetworkError_classifiesNetworkAndNonNetworkFailures() {
+        assertTrue(isNetworkError(UnknownHostException("firestore.googleapis.com")))
+        assertTrue(isNetworkError(RuntimeException("Wrapped IO", IOException("Connection reset"))))
+        assertTrue(isNetworkError(IllegalStateException("Failed to get document because the client is offline.")))
+        assertTrue(isNetworkError(RuntimeException("Unable to resolve host firestore.googleapis.com")))
+        assertFalse(isNetworkError(SecurityException("Permission denied")))
+        assertFalse(isNetworkError(IllegalArgumentException("Insufficient sellable stock")))
+    }
+
+    @Test
+    fun friendlyErrorMessage_mapsCommonErrors_andNeverLeaksRawTechnicalText() {
+        val messages = ErrorMessages(
+            permissionDenied = "No permission",
+            networkError = "Network problem",
+            notFound = "Record not found",
+            quotaReached = "Quota limit",
+            sessionExpired = "Session expired",
+            conflictOrPrecondition = "Record changed",
+            backupDecryptFailed = "Bad backup",
+            genericFailure = "Generic friendly error",
+            workspaceSyncFailed = "Sync failed"
+        )
+
+        assertEquals("Network problem", friendlyErrorMessage(UnknownHostException("firestore.googleapis.com"), messages))
+        assertEquals("Network problem", friendlyErrorMessage(IOException("ECONNRESET"), messages))
+        assertEquals("Record not found", friendlyErrorMessage(NoSuchElementException("missing doc"), messages))
+        val rawTech = RuntimeException("java.lang.IllegalStateException: gRPC INTERNAL stacktrace xyz")
+        val mapped = friendlyErrorMessage(rawTech, messages)
+        assertEquals("Generic friendly error", mapped)
+        assertFalse(mapped.contains("gRPC"))
+        assertFalse(mapped.contains("stacktrace"))
+    }
+
+    @Test
+    fun stockCountCalculator_computesShortageSurplusNoChange_andUpsertsWithoutDuplicate() {
+        val products = listOf(
+            Product(id = "p1", sku = "SKU-1", name = "Mineral Water", unit = "case", currentStock = 20L),
+            Product(id = "p2", sku = "SKU-2", name = "Orange Juice", unit = "box", currentStock = 10L),
+            Product(id = "p3", sku = "SKU-3", name = "Green Tea", unit = "pack", currentStock = 15L)
+        )
+
+        var entries = emptyMap<String, Long>()
+        entries = StockCountCalculator.upsertEntry(entries, "p1", 18L)
+        // Re-scanning the same product updates its quantity instead of duplicating
+        entries = StockCountCalculator.upsertEntry(entries, "p1", 14L)
+        entries = StockCountCalculator.upsertEntry(entries, "p2", 13L)
+        entries = StockCountCalculator.upsertEntry(entries, "p3", 15L)
+
+        assertEquals(3, entries.size)
+        assertEquals(14L, entries["p1"])
+
+        val summary = StockCountCalculator.computeSummary(products, entries)
+        assertEquals(3, summary.countedCount)
+        assertEquals(2, summary.differenceCount)
+        assertEquals(2, summary.differences.size)
+
+        val shortage = summary.differences.first { it.productId == "p1" }
+        assertEquals(20L, shortage.systemQty)
+        assertEquals(14L, shortage.countedQty)
+        assertEquals(-6L, shortage.difference)
+        assertEquals(StockCountDiffKind.SHORTAGE, shortage.kind)
+
+        val surplus = summary.differences.first { it.productId == "p2" }
+        assertEquals(10L, surplus.systemQty)
+        assertEquals(13L, surplus.countedQty)
+        assertEquals(3L, surplus.difference)
+        assertEquals(StockCountDiffKind.SURPLUS, surplus.kind)
+
+        // Matching product (p3) must not appear in differences list
+        assertFalse(summary.differences.any { it.productId == "p3" })
+    }
+
+    @Test
+    fun stockCountCalculator_plansEarliestExpiryShortage_andDetectsInsufficientBatches() {
+        val now = 1_750_000_000_000L
+        val day = 86_400_000L
+        val batches = listOf(
+            Batch(id = "b_noexp", productId = "p1", batchNumber = "LOT-NOEXP", expiryEpochMillis = 0L, remainingQty = 10L),
+            Batch(id = "b_late", productId = "p1", batchNumber = "LOT-LATE", expiryEpochMillis = now + 60 * day, remainingQty = 8L),
+            Batch(id = "b_empty", productId = "p1", batchNumber = "LOT-EMPTY", expiryEpochMillis = now + 1 * day, remainingQty = 0L),
+            Batch(id = "b_early", productId = "p1", batchNumber = "LOT-EARLY", expiryEpochMillis = now + 5 * day, remainingQty = 5L)
+        )
+
+        // Shortage of 15 rolls across LOT-EARLY (5), LOT-LATE (8), and LOT-NOEXP (2)
+        val ready = StockCountCalculator.planShortageDeductions(batches, shortageQty = 15L)
+        assertTrue(ready is ShortagePlanResult.Ready)
+        val slices = (ready as ShortagePlanResult.Ready).slices
+        assertEquals(3, slices.size)
+        assertEquals("b_early", slices[0].batchId)
+        assertEquals(5L, slices[0].deductQty)
+        assertEquals("b_late", slices[1].batchId)
+        assertEquals(8L, slices[1].deductQty)
+        assertEquals("b_noexp", slices[2].batchId)
+        assertEquals(2L, slices[2].deductQty)
+
+        // Shortage larger than total batch remaining (23) must report InsufficientBatchStock
+        val insufficient = StockCountCalculator.planShortageDeductions(batches, shortageQty = 25L)
+        assertTrue(insufficient is ShortagePlanResult.InsufficientBatchStock)
+        val info = insufficient as ShortagePlanResult.InsufficientBatchStock
+        assertEquals(25L, info.requestedShortage)
+        assertEquals(23L, info.availableInBatches)
     }
 }

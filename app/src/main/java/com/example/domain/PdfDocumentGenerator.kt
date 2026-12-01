@@ -36,6 +36,7 @@ object PdfDocumentGenerator {
         return try {
             SimpleDateFormat(pattern, Locale.US).format(Date(epochMillis))
         } catch (_: Exception) {
+            // Fall back to ISO yyyy-MM-dd if a business configures an invalid SimpleDateFormat pattern.
             SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(epochMillis))
         }
     }
@@ -417,6 +418,7 @@ object PdfDocumentGenerator {
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
             context.startActivity(intent)
         } catch (_: Exception) {
+            // Fall back to the standard Android share sheet when WhatsApp or a web browser is unavailable.
             val shareIntent = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
                 putExtra(Intent.EXTRA_TEXT, message)

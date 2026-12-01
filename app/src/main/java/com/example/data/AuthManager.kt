@@ -8,6 +8,7 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -18,6 +19,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.awaitClose
@@ -43,7 +45,8 @@ fun attemptAutoSignIn(
     credentialManager: CredentialManager,
     onAuthSuccess: () -> Unit,
     onUnauthenticated: () -> Unit,
-    scope: CoroutineScope
+    scope: CoroutineScope,
+    onAuthError: (String) -> Unit = {}
 ) {
     if (Firebase.auth.currentUser != null) {
         onAuthSuccess()
@@ -51,7 +54,9 @@ fun attemptAutoSignIn(
     }
     val clientId = try {
         context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        // Log missing OAuth client ID but stay non-blocking on startup so the Sign-In screen still renders.
+        Log.e("Auth", "Missing default_web_client_id during auto sign-in", e)
         onUnauthenticated()
         return
     }
@@ -73,7 +78,18 @@ fun attemptAutoSignIn(
             } else {
                 onUnauthenticated()
             }
-        } catch (_: Exception) {
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: NoCredentialException) {
+            // Expected on startup when no previously authorized Google account is saved; stay quiet.
+            onUnauthenticated()
+        } catch (_: GetCredentialCancellationException) {
+            // User dismissed the silent sign-in prompt; stay quiet and wait for manual sign-in.
+            onUnauthenticated()
+        } catch (e: Exception) {
+            Log.e("Auth", "Unexpected error during silent auto sign-in", e)
+            val msgRes = if (isNetworkError(e)) R.string.error_network else R.string.error_sign_in_failed
+            onAuthError(context.getString(msgRes))
             onUnauthenticated()
         }
     }
@@ -92,8 +108,9 @@ fun onGoogleSignInClicked(
 ) {
     val clientId = try {
         context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
-        onAuthError("Google Sign-In configuration missing: default_web_client_id not found")
+    } catch (e: Exception) {
+        Log.e("Auth", "Missing default_web_client_id for Google Sign-In", e)
+        onAuthError(context.getString(R.string.error_auth_unavailable))
         return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
@@ -109,14 +126,19 @@ fun onGoogleSignInClicked(
                 Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
                 onAuthSuccess()
             } else {
-                onAuthError("Unexpected credential type received.")
+                Log.e("Auth", "Google Sign-In returned unexpected credential type: ${cred.type}")
+                onAuthError(context.getString(R.string.error_sign_in_failed))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: GetCredentialCancellationException) {
+            // User intentionally cancelled the Google Sign-In sheet; do not show an error banner.
             Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
             onAuthCancelled()
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "Sign in failed. Please try again.")
+            val msgRes = if (isNetworkError(e)) R.string.error_network else R.string.error_sign_in_failed
+            onAuthError(context.getString(msgRes))
         }
     }
 }
@@ -135,13 +157,14 @@ fun reauthenticateWithGoogle(
 ) {
     val currentUser = Firebase.auth.currentUser
     if (currentUser == null) {
-        onReauthError("You must be signed in before re-authenticating.")
+        onReauthError(context.getString(R.string.error_reauth_sign_in_required))
         return
     }
     val clientId = try {
         context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
-        onReauthError("Google Sign-In configuration missing: default_web_client_id not found.")
+    } catch (e: Exception) {
+        Log.e("Auth", "Missing default_web_client_id for Google re-authentication", e)
+        onReauthError(context.getString(R.string.error_auth_unavailable))
         return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
@@ -158,14 +181,19 @@ fun reauthenticateWithGoogle(
                 currentUser.reauthenticate(firebaseCred).await()
                 onReauthSuccess()
             } else {
-                onReauthError("Re-authentication failed: unexpected credential type.")
+                Log.e("Auth", "Google re-authentication returned unexpected credential type: ${cred.type}")
+                onReauthError(context.getString(R.string.error_reauth_failed))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: GetCredentialCancellationException) {
+            // User intentionally cancelled re-authentication; caller handles cancellation message.
             Log.w("Auth", "Google re-authentication cancelled: ${e.message}", e)
             onReauthCancelled()
         } catch (e: Exception) {
             Log.e("Auth", "Google re-authentication failed", e)
-            onReauthError(e.localizedMessage ?: "Google re-authentication failed. Ownership was not transferred.")
+            val msgRes = if (isNetworkError(e)) R.string.error_network else R.string.error_reauth_failed
+            onReauthError(context.getString(msgRes))
         }
     }
 }
@@ -182,8 +210,11 @@ fun signOutSafely(
         withContext(NonCancellable) {
             try {
                 credentialManager.clearCredentialState(ClearCredentialStateRequest())
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Log.w("Auth", "Failed to clear credential state: ${e.message}")
+                // Credential-cache cleanup is best-effort and must never block signing out of Firebase.
+                Log.w("Auth", "Failed to clear credential state: ${e.message}", e)
             } finally {
                 Firebase.auth.signOut()
                 onSignOutComplete()

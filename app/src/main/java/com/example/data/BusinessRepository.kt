@@ -1,5 +1,6 @@
 package com.example.data
 
+import android.util.Log
 import com.example.domain.MoneyMath
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -253,7 +254,7 @@ class BusinessRepository(
                 "updatedAt" to nowTs
             )
 
-            ensureUserProfile()
+            ensureUserProfile().getOrThrow()
             val batch = db.batch()
             batch.set(businessRef, businessPayload)
             batch.set(memberRef, memberPayload)
@@ -338,7 +339,7 @@ class BusinessRepository(
                 return Result.failure(IllegalStateException("This invite code has been revoked."))
             }
 
-            ensureUserProfile()
+            ensureUserProfile().getOrThrow()
             val nowTs = FieldValue.serverTimestamp()
             val bizId = invite.businessId
             val memberRef = db.collection("businesses").document(bizId).collection("members").document(uid)
@@ -415,10 +416,15 @@ class BusinessRepository(
             memberRef.update(updates).await()
 
             // Best-effort sync of user's business_link metadata
-            runCatching {
+            try {
                 linkRef.update(
                     mapOf("role" to newRole.name, "status" to newStatus.name, "updatedAt" to nowTs)
                 ).await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Non-critical link mirror failure should not roll back the already-committed member update.
+                Log.e("BusinessRepository", "Failed to sync business_link after member update", e)
             }
 
             appendAudit(
@@ -513,13 +519,18 @@ class BusinessRepository(
             }.await()
 
             val linkTs = FieldValue.serverTimestamp()
-            runCatching {
+            try {
                 db.collection("users").document(currentOwnerUid)
                     .collection("business_links").document(businessId)
                     .update(mapOf("role" to MemberRole.ADMIN.name, "updatedAt" to linkTs)).await()
                 db.collection("users").document(targetAdmin.userId)
                     .collection("business_links").document(businessId)
                     .update(mapOf("role" to MemberRole.OWNER.name, "updatedAt" to linkTs)).await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Non-critical link mirror failure should not hide the committed ownership transfer transaction.
+                Log.e("BusinessRepository", "Failed to sync business_links after ownership transfer", e)
             }
 
             Result.success(Unit)
@@ -595,9 +606,14 @@ class BusinessRepository(
                 )
             ).await()
 
-            runCatching {
+            try {
                 db.collection("users").document(uid).collection("business_links").document(businessId)
                     .update(mapOf("businessName" to trimmedName, "currencyCode" to code, "updatedAt" to nowTs)).await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Non-critical link mirror failure should not hide the saved business settings update.
+                Log.e("BusinessRepository", "Failed to sync business_link after settings update", e)
             }
 
             appendAudit(
@@ -654,7 +670,7 @@ class BusinessRepository(
     ) {
         val uid = auth.currentUser?.uid ?: return
         val docRef = db.collection("businesses").document(businessId).collection("audit_logs").document()
-        runCatching {
+        try {
             docRef.set(
                 mapOf(
                     "businessId" to businessId,
@@ -671,7 +687,10 @@ class BusinessRepository(
                     "createdAt" to FieldValue.serverTimestamp()
                 )
             ).await()
-        }.onFailure { e ->
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Best-effort post-commit audit log failure is logged without failing the already-committed action.
             handleFirestoreError(e, OperationType.CREATE, docRef.path)
         }
     }

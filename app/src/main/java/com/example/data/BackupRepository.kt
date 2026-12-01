@@ -1,5 +1,6 @@
 package com.example.data
 
+import android.util.Log
 import com.example.domain.BackupCrypto
 import com.example.domain.EncryptedBackupEnvelope
 import com.google.firebase.Firebase
@@ -291,6 +292,7 @@ class BackupRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, backupRef.path)
             Result.failure(e)
         }
     }
@@ -518,11 +520,11 @@ class BackupRepository(
             operationsRepository.createSupplier(
                 bizId, "Emirates Beverage Bottlers LLC", "Tariq Al Mansoor", "+971 4 555 0192",
                 "orders@emiratesbottlers.ae", "Jebel Ali Industrial Zone, Dubai", MemberRole.OWNER
-            )
+            ).getOrThrow()
             operationsRepository.createSupplier(
                 bizId, "Al Dhafra Dairy & Grains", "Nadia Haddad", "+971 2 442 8801",
                 "supply@aldhafradairy.ae", "Mussafah Hub, Abu Dhabi", MemberRole.OWNER
-            )
+            ).getOrThrow()
 
             val c1Id = operationsRepository.createCustomer(
                 bizId, "Al Barsha Fresh Mart", "Layla Hassan", "+971501002001", "layla@albarshamart.ae",
@@ -580,7 +582,7 @@ class BackupRepository(
                 partialDelivery = false,
                 idempotencyKey = "demo_del_2_${bizId.takeLast(6)}",
                 actorRole = MemberRole.OWNER
-            )
+            ).getOrThrow()
 
             operationsRepository.createAtomicDelivery(
                 business = demoBiz.copy(nextDeliverySeq = 3L, nextInvoiceSeq = 3L),
@@ -595,7 +597,7 @@ class BackupRepository(
                 partialDelivery = false,
                 idempotencyKey = "demo_del_3_${bizId.takeLast(6)}",
                 actorRole = MemberRole.OWNER
-            )
+            ).getOrThrow()
 
             operationsRepository.createAtomicDelivery(
                 business = demoBiz.copy(nextDeliverySeq = 4L, nextInvoiceSeq = 4L),
@@ -608,12 +610,13 @@ class BackupRepository(
                 partialDelivery = false,
                 idempotencyKey = "demo_del_4_${bizId.takeLast(6)}",
                 actorRole = MemberRole.OWNER
-            )
+            ).getOrThrow()
 
             Result.success(bizId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            Log.e("BackupRepository", "Failed to seed demo workspace", e)
             Result.failure(e)
         }
     }

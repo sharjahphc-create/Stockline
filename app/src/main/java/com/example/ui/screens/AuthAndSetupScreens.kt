@@ -83,7 +83,8 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
             credentialManager = credentialManager,
             onAuthSuccess = onAuthSuccess,
             onUnauthenticated = { /* Wait for interactive Google Sign-In */ },
-            scope = scope
+            scope = scope,
+            onAuthError = { msg -> errorMessage = msg }
         )
     }
 
