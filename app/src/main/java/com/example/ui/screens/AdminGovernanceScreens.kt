@@ -35,17 +35,23 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import com.example.R
 import com.example.data.BusinessMember
 import com.example.data.MemberRole
 import com.example.data.MemberStatus
+import com.example.data.reauthenticateWithGoogle
 import com.example.domain.PdfDocumentGenerator
 import com.example.ui.StockLineViewModel
 import com.example.ui.WorkspaceData
@@ -65,11 +71,15 @@ fun EmployeesSubScreen(
     busy: Boolean,
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
     val clipboard = LocalClipboardManager.current
     val lastInviteCode by viewModel.lastInviteCode.collectAsState()
     var deactivateTarget by remember { mutableStateOf<BusinessMember?>(null) }
     var transferTarget by remember { mutableStateOf<BusinessMember?>(null) }
     var transferConfirmText by remember { mutableStateOf("") }
+    var reauthenticating by remember { mutableStateOf(false) }
 
     val activeAdmins = remember(data.members) {
         data.members.filter { it.parsedRole() == MemberRole.ADMIN && it.active() }
@@ -82,10 +92,10 @@ fun EmployeesSubScreen(
     ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.action_back)) }
                 Column {
-                    Text("Employees & Access Control", style = MaterialTheme.typography.headlineSmall)
-                    Text("Server-enforced OWNER, ADMIN & USER roles", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(stringResource(R.string.employees_title), style = MaterialTheme.typography.headlineSmall)
+                    Text(stringResource(R.string.employees_subtitle), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -227,10 +237,10 @@ fun EmployeesSubScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Filled.SwapHoriz, contentDescription = null, tint = MaterialTheme.colorScheme.error)
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Primary Ownership Transfer", style = MaterialTheme.typography.titleMedium)
+                            Text(stringResource(R.string.ownership_transfer_title), style = MaterialTheme.typography.titleMedium)
                         }
                         Text(
-                            "Each business must always have exactly one Primary Owner. Transferring ownership promotes an active Admin to Owner and demotes you to Admin atomically.",
+                            stringResource(R.string.ownership_transfer_desc),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -274,35 +284,63 @@ fun EmployeesSubScreen(
     }
 
     transferTarget?.let { admin ->
+        val cancelledMsg = stringResource(R.string.ownership_transfer_cancelled)
         AlertDialog(
-            onDismissRequest = { transferTarget = null },
-            title = { Text("Confirm Ownership Transfer") },
+            onDismissRequest = { if (!reauthenticating) transferTarget = null },
+            title = { Text(stringResource(R.string.ownership_transfer_confirm_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         "You are transferring Primary Owner authority of ${data.activeBusiness?.name} to ${admin.displayName} (${admin.email}). You will become an ADMIN immediately."
                     )
+                    Text(
+                        stringResource(R.string.ownership_transfer_reauth_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     OutlinedTextField(
                         value = transferConfirmText,
                         onValueChange = { transferConfirmText = it },
-                        label = { Text("Type TRANSFER to confirm") },
+                        label = { Text(stringResource(R.string.ownership_transfer_type_label)) },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().testTag("transfer_confirm_input")
                     )
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        viewModel.transferOwnership(admin) { transferTarget = null }
+                        reauthenticating = true
+                        reauthenticateWithGoogle(
+                            context = context,
+                            credentialManager = credentialManager,
+                            onReauthSuccess = {
+                                reauthenticating = false
+                                viewModel.transferOwnership(admin) { transferTarget = null }
+                            },
+                            onReauthError = { err ->
+                                reauthenticating = false
+                                viewModel.showMessage(err, isError = true)
+                            },
+                            onReauthCancelled = {
+                                reauthenticating = false
+                                viewModel.showMessage(cancelledMsg, isError = true)
+                            },
+                            scope = scope
+                        )
                     },
-                    enabled = !busy && transferConfirmText.trim().equals("TRANSFER", ignoreCase = true),
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                    enabled = !busy && !reauthenticating && transferConfirmText.trim().equals("TRANSFER", ignoreCase = true),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("confirm_transfer_ownership_btn")
                 ) {
-                    Text("Transfer Ownership")
+                    Text(if (reauthenticating) "Verifying Google…" else stringResource(R.string.ownership_transfer_button))
                 }
             },
-            dismissButton = { TextButton(onClick = { transferTarget = null }) { Text("Cancel") } }
+            dismissButton = {
+                TextButton(onClick = { if (!reauthenticating) transferTarget = null }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
         )
     }
 }

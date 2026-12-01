@@ -12,15 +12,30 @@ data class CurrencyOption(
     val name: String,
     val defaultCountry: String,
     val defaultTaxName: String,
-    val defaultTaxRateBps: Int
+    val defaultTaxRateBps: Int,
+    val defaultTimeZone: String
 )
+
+enum class TaxCategory(val label: String) {
+    STANDARD("Standard Rate"),
+    ZERO_RATED("Zero-Rated (0%)"),
+    EXEMPT("Tax Exempt"),
+    CUSTOM("Custom Rate");
+
+    companion object {
+        fun fromRaw(raw: String?): TaxCategory =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: STANDARD
+    }
+}
 
 data class LineCalculation(
     val grossMinor: Long,
     val discountMinor: Long,
     val netBeforeTaxMinor: Long,
     val taxMinor: Long,
-    val lineTotalMinor: Long
+    val lineTotalMinor: Long,
+    val appliedTaxCategory: String = TaxCategory.STANDARD.name,
+    val appliedTaxRateBps: Int = 0
 )
 
 data class InvoiceTotals(
@@ -39,30 +54,30 @@ object MoneyMath {
     private val TEN_THOUSAND = BigDecimal(10000)
 
     val supportedCurrencies: List<CurrencyOption> = listOf(
-        CurrencyOption("PHP", "₱", "Philippine Peso", "Philippines", "VAT", 1200),
-        CurrencyOption("USD", "$", "US Dollar", "United States", "Sales Tax", 800),
-        CurrencyOption("EUR", "€", "Euro", "European Union", "VAT", 2000),
-        CurrencyOption("GBP", "£", "British Pound", "United Kingdom", "VAT", 2000),
-        CurrencyOption("SGD", "S$", "Singapore Dollar", "Singapore", "GST", 900),
-        CurrencyOption("MYR", "RM", "Malaysian Ringgit", "Malaysia", "SST", 800),
-        CurrencyOption("INR", "₹", "Indian Rupee", "India", "GST", 1800),
-        CurrencyOption("AED", "AED ", "UAE Dirham", "United Arab Emirates", "VAT", 500),
-        CurrencyOption("SAR", "SAR ", "Saudi Riyal", "Saudi Arabia", "VAT", 1500),
-        CurrencyOption("AUD", "A$", "Australian Dollar", "Australia", "GST", 1000),
-        CurrencyOption("CAD", "C$", "Canadian Dollar", "Canada", "GST/HST", 500),
-        CurrencyOption("NGN", "₦", "Nigerian Naira", "Nigeria", "VAT", 750),
-        CurrencyOption("KES", "KSh ", "Kenyan Shilling", "Kenya", "VAT", 1600),
-        CurrencyOption("ZAR", "R", "South African Rand", "South Africa", "VAT", 1500),
-        CurrencyOption("MXN", "MX$", "Mexican Peso", "Mexico", "IVA", 1600),
+        CurrencyOption("AED", "AED ", "UAE Dirham", "United Arab Emirates", "VAT", 500, "Asia/Dubai"),
+        CurrencyOption("SAR", "SAR ", "Saudi Riyal", "Saudi Arabia", "VAT", 1500, "Asia/Riyadh"),
+        CurrencyOption("USD", "$", "US Dollar", "United States", "Sales Tax", 800, "America/New_York"),
+        CurrencyOption("EUR", "€", "Euro", "European Union", "VAT", 2000, "Europe/Berlin"),
+        CurrencyOption("GBP", "£", "British Pound", "United Kingdom", "VAT", 2000, "Europe/London"),
+        CurrencyOption("PHP", "₱", "Philippine Peso", "Philippines", "VAT", 1200, "Asia/Manila"),
+        CurrencyOption("SGD", "S$", "Singapore Dollar", "Singapore", "GST", 900, "Asia/Singapore"),
+        CurrencyOption("MYR", "RM", "Malaysian Ringgit", "Malaysia", "SST", 800, "Asia/Kuala_Lumpur"),
+        CurrencyOption("INR", "₹", "Indian Rupee", "India", "GST", 1800, "Asia/Kolkata"),
+        CurrencyOption("AUD", "A$", "Australian Dollar", "Australia", "GST", 1000, "Australia/Sydney"),
+        CurrencyOption("CAD", "C$", "Canadian Dollar", "Canada", "GST/HST", 500, "America/Toronto"),
+        CurrencyOption("NGN", "₦", "Nigerian Naira", "Nigeria", "VAT", 750, "Africa/Lagos"),
+        CurrencyOption("KES", "KSh ", "Kenyan Shilling", "Kenya", "VAT", 1600, "Africa/Nairobi"),
+        CurrencyOption("ZAR", "R", "South African Rand", "South Africa", "VAT", 1500, "Africa/Johannesburg"),
+        CurrencyOption("MXN", "MX$", "Mexican Peso", "Mexico", "IVA", 1600, "America/Mexico_City")
     )
+
+    fun optionForCountry(country: String): CurrencyOption? =
+        supportedCurrencies.firstOrNull { it.defaultCountry.equals(country.trim(), ignoreCase = true) }
 
     fun symbolFor(currencyCode: String): String =
         supportedCurrencies.firstOrNull { it.code.equals(currencyCode, ignoreCase = true) }?.symbol
-            ?: "$currencyCode "
+            ?: if (currencyCode.isBlank()) "" else "$currencyCode "
 
-    /**
-     * Parses a user-entered major-unit decimal string (e.g. "1250.50") into exact minor units (125050L).
-     */
     fun parseMajorToMinor(input: String): Long? {
         val cleaned = input.trim().replace(",", "")
         if (cleaned.isEmpty()) return 0L
@@ -75,9 +90,6 @@ object MoneyMath {
         }
     }
 
-    /**
-     * Parses a percentage string (e.g. "12.5") into basis points (1250).
-     */
     fun parsePercentToBps(input: String): Int? {
         val cleaned = input.trim().replace("%", "").replace(",", "")
         if (cleaned.isEmpty()) return 0
@@ -114,8 +126,33 @@ object MoneyMath {
         formatMinor(minor, symbolFor(currencyCode))
 
     /**
+     * Resolves the effective tax rate (basis points) for a product's TaxCategory.
+     */
+    fun resolveEffectiveTaxRateBps(
+        taxEnabled: Boolean,
+        businessStandardRateBps: Int,
+        businessCustomRateBps: Int,
+        taxCategory: TaxCategory,
+        productCustomRateBps: Int? = null,
+        legacyTaxExempt: Boolean = false
+    ): Int {
+        if (!taxEnabled) return 0
+        val effectiveCategory = if (legacyTaxExempt && taxCategory == TaxCategory.STANDARD) {
+            TaxCategory.EXEMPT
+        } else {
+            taxCategory
+        }
+        return when (effectiveCategory) {
+            TaxCategory.STANDARD -> businessStandardRateBps.coerceIn(0, 10000)
+            TaxCategory.ZERO_RATED -> 0
+            TaxCategory.EXEMPT -> 0
+            TaxCategory.CUSTOM -> (productCustomRateBps?.takeIf { it >= 0 } ?: businessCustomRateBps).coerceIn(0, 10000)
+        }
+    }
+
+    /**
      * Calculates an invoice/delivery line with exact BigDecimal arithmetic.
-     * Supports tax-exclusive, tax-inclusive, and tax-exempt items.
+     * Supports tax-exclusive, tax-inclusive, STANDARD, ZERO_RATED, EXEMPT, and CUSTOM tax categories.
      */
     fun calculateLine(
         unitPriceMinor: Long,
@@ -124,12 +161,21 @@ object MoneyMath {
         taxEnabled: Boolean,
         taxRateBps: Int,
         taxInclusive: Boolean,
-        taxExempt: Boolean
+        taxExempt: Boolean = false,
+        taxCategory: TaxCategory = if (taxExempt) TaxCategory.EXEMPT else TaxCategory.STANDARD,
+        customTaxRateBps: Int = 0
     ): LineCalculation {
         require(unitPriceMinor >= 0L) { "Unit price cannot be negative" }
         require(quantity >= 0L) { "Quantity cannot be negative" }
         val clampedDiscountBps = discountBps.coerceIn(0, 10000)
-        val effectiveTaxBps = if (taxEnabled && !taxExempt) taxRateBps.coerceIn(0, 10000) else 0
+        val resolvedCategory = if (taxExempt && taxCategory == TaxCategory.STANDARD) TaxCategory.EXEMPT else taxCategory
+        val effectiveTaxBps = resolveEffectiveTaxRateBps(
+            taxEnabled = taxEnabled,
+            businessStandardRateBps = taxRateBps,
+            businessCustomRateBps = customTaxRateBps,
+            taxCategory = resolvedCategory,
+            legacyTaxExempt = taxExempt
+        )
 
         val grossBd = BigDecimal(unitPriceMinor).multiply(BigDecimal(quantity))
         val discountBd = grossBd
@@ -147,13 +193,13 @@ object MoneyMath {
                 discountMinor = discountMinor,
                 netBeforeTaxMinor = net,
                 taxMinor = 0L,
-                lineTotalMinor = net
+                lineTotalMinor = net,
+                appliedTaxCategory = resolvedCategory.name,
+                appliedTaxRateBps = 0
             )
         }
 
         return if (taxInclusive) {
-            // Tax is already included in discounted price:
-            // net = discounted * 10000 / (10000 + rateBps)
             val divisor = TEN_THOUSAND.add(BigDecimal(effectiveTaxBps))
             val netBd = discountedBd.multiply(TEN_THOUSAND).divide(divisor, 0, RoundingMode.HALF_UP)
             val taxBd = discountedBd.subtract(netBd)
@@ -162,7 +208,9 @@ object MoneyMath {
                 discountMinor = discountMinor,
                 netBeforeTaxMinor = netBd.longValueExact(),
                 taxMinor = taxBd.longValueExact(),
-                lineTotalMinor = discountedBd.longValueExact()
+                lineTotalMinor = discountedBd.longValueExact(),
+                appliedTaxCategory = resolvedCategory.name,
+                appliedTaxRateBps = effectiveTaxBps
             )
         } else {
             val taxBd = discountedBd
@@ -174,7 +222,9 @@ object MoneyMath {
                 discountMinor = discountMinor,
                 netBeforeTaxMinor = discountedBd.longValueExact(),
                 taxMinor = taxBd.longValueExact(),
-                lineTotalMinor = totalBd.longValueExact()
+                lineTotalMinor = totalBd.longValueExact(),
+                appliedTaxCategory = resolvedCategory.name,
+                appliedTaxRateBps = effectiveTaxBps
             )
         }
     }

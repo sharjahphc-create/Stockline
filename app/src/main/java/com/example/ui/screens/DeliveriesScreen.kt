@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Undo
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
@@ -41,6 +42,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -58,9 +60,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.Batch
 import com.example.data.Business
 import com.example.data.Customer
@@ -75,6 +79,7 @@ import com.example.domain.MoneyMath
 import com.example.domain.PdfDocumentGenerator
 import com.example.ui.StockLineViewModel
 import com.example.ui.WorkspaceData
+import com.example.ui.components.BarcodeScannerDialog
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.MoneyText
 import com.example.ui.components.MonoCodeText
@@ -114,6 +119,7 @@ fun DeliveriesScreen(
         NewDeliveryBuilderScreen(
             business = business,
             data = data,
+            viewModel = viewModel,
             busy = busy,
             onBack = { showBuilder = false },
             onCommitDelivery = { customer, cartLines, notes, partial, idempotencyKey ->
@@ -191,9 +197,9 @@ fun DeliveriesScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column {
-                        Text("Deliveries & Invoices", style = MaterialTheme.typography.headlineSmall)
+                        Text(stringResource(R.string.deliveries_title), style = MaterialTheme.typography.headlineSmall)
                         Text(
-                            "Atomic FEFO stock deduction & printable PDF documents",
+                            stringResource(R.string.deliveries_subtitle),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -336,6 +342,7 @@ private data class BuilderLineDraft(
 private fun NewDeliveryBuilderScreen(
     business: Business,
     data: WorkspaceData,
+    viewModel: StockLineViewModel,
     busy: Boolean,
     onBack: () -> Unit,
     onCommitDelivery: (
@@ -358,10 +365,16 @@ private fun NewDeliveryBuilderScreen(
     var notes by remember { mutableStateOf("") }
     var partialDelivery by remember { mutableStateOf(false) }
     var showAddLineDialog by remember { mutableStateOf(false) }
+    var showDeliveryBarcodeScanner by remember { mutableStateOf(false) }
     val idempotencyKey = remember { UUID.randomUUID().toString() }
 
     val lineCalculations = remember(draftLines.toList(), business) {
         draftLines.map { line ->
+            val customRate = if (line.product.customTaxRateBps > 0L) {
+                line.product.customTaxRateBps.toInt()
+            } else {
+                business.customTaxRateBps.toInt()
+            }
             MoneyMath.calculateLine(
                 unitPriceMinor = line.unitPriceMinor,
                 quantity = line.quantity,
@@ -369,7 +382,9 @@ private fun NewDeliveryBuilderScreen(
                 taxEnabled = business.taxEnabled,
                 taxRateBps = business.taxRateBps.toInt(),
                 taxInclusive = business.taxInclusive,
-                taxExempt = line.product.taxExempt
+                taxExempt = line.product.taxExempt,
+                taxCategory = line.product.parsedTaxCategory(),
+                customTaxRateBps = customRate
             )
         }
     }
@@ -430,7 +445,7 @@ private fun NewDeliveryBuilderScreen(
                                 readOnly = true,
                                 label = { Text("Shop / Customer *") },
                                 trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = customerExpanded) },
-                                modifier = Modifier.menuAnchor().fillMaxWidth().testTag("delivery_customer_dropdown")
+                                modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth().testTag("delivery_customer_dropdown")
                             )
                             ExposedDropdownMenu(expanded = customerExpanded, onDismissRequest = { customerExpanded = false }) {
                                 activeCustomers.forEach { c ->
@@ -467,11 +482,30 @@ private fun NewDeliveryBuilderScreen(
         }
 
         item {
-            SectionHeader(
-                title = "2. Products & FEFO Batches (${draftLines.size})",
-                actionLabel = "+ Add Item",
-                onAction = { showAddLineDialog = true }
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "2. Products & FEFO Batches (${draftLines.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    FilledTonalButton(
+                        onClick = { showDeliveryBarcodeScanner = true },
+                        modifier = Modifier.height(40.dp).testTag("delivery_scan_barcode_btn")
+                    ) {
+                        Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(stringResource(R.string.deliveries_scan_add), style = MaterialTheme.typography.labelMedium)
+                    }
+                    TextButton(onClick = { showAddLineDialog = true }) {
+                        Text("+ Add Item")
+                    }
+                }
+            }
         }
 
         if (draftLines.isEmpty()) {
@@ -479,16 +513,28 @@ private fun NewDeliveryBuilderScreen(
                 EmptyStateCard(
                     icon = Icons.Outlined.LocalShipping,
                     title = "No items added yet",
-                    subtitle = "Add one or more products. Earliest-expiring valid batches are picked automatically.",
+                    subtitle = "Scan a barcode or add products manually. Earliest-expiring valid batches are picked automatically.",
                     actionLabel = "Add Product Line",
                     onAction = { showAddLineDialog = true }
                 )
             }
         } else {
             items(draftLines, key = { it.id }) { line ->
+                val customRate = if (line.product.customTaxRateBps > 0L) {
+                    line.product.customTaxRateBps.toInt()
+                } else {
+                    business.customTaxRateBps.toInt()
+                }
                 val calc = MoneyMath.calculateLine(
-                    line.unitPriceMinor, line.quantity, line.discountBps,
-                    business.taxEnabled, business.taxRateBps.toInt(), business.taxInclusive, line.product.taxExempt
+                    unitPriceMinor = line.unitPriceMinor,
+                    quantity = line.quantity,
+                    discountBps = line.discountBps,
+                    taxEnabled = business.taxEnabled,
+                    taxRateBps = business.taxRateBps.toInt(),
+                    taxInclusive = business.taxInclusive,
+                    taxExempt = line.product.taxExempt,
+                    taxCategory = line.product.parsedTaxCategory(),
+                    customTaxRateBps = customRate
                 )
                 val alloc = fefoPreviews[line.id]
                 StockCard(modifier = Modifier.fillMaxWidth()) {
@@ -620,6 +666,41 @@ private fun NewDeliveryBuilderScreen(
             }
         )
     }
+
+    // FIX 7: CameraX + ML Kit barcode scan to add/increment a product in the delivery builder
+    if (showDeliveryBarcodeScanner) {
+        BarcodeScannerDialog(
+            title = stringResource(R.string.scanner_title_delivery),
+            subtitle = "Scan a product barcode or SKU to add 1 unit (or increment quantity if already in cart).",
+            onBarcodeScanned = { code ->
+                showDeliveryBarcodeScanner = false
+                val matched = activeProducts.firstOrNull {
+                    it.barcode.equals(code, ignoreCase = true) || it.sku.equals(code, ignoreCase = true)
+                }
+                if (matched != null) {
+                    val existingIdx = draftLines.indexOfFirst { it.product.id == matched.id && it.preferredBatchId == null }
+                    if (existingIdx >= 0) {
+                        val existing = draftLines[existingIdx]
+                        draftLines[existingIdx] = existing.copy(quantity = existing.quantity + 1L)
+                        viewModel.showMessage("Incremented ${matched.name} to ${existing.quantity + 1L} ${matched.unit}.")
+                    } else {
+                        draftLines.add(
+                            BuilderLineDraft(
+                                product = matched,
+                                quantity = 1L,
+                                unitPriceMinor = matched.sellingPriceMinor,
+                                discountBps = (selectedCustomer?.customDiscountBps ?: 0L).toInt()
+                            )
+                        )
+                        viewModel.showMessage("Added ${matched.name} (${matched.sku}) to delivery.")
+                    }
+                } else {
+                    viewModel.showMessage("No active product matched barcode '$code'.", isError = true)
+                }
+            },
+            onDismiss = { showDeliveryBarcodeScanner = false }
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -670,7 +751,7 @@ private fun AddDeliveryLineDialog(
                             readOnly = true,
                             label = { Text("Product *") },
                             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = productExpanded) },
-                            modifier = Modifier.menuAnchor().fillMaxWidth()
+                            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth()
                         )
                         ExposedDropdownMenu(expanded = productExpanded, onDismissRequest = { productExpanded = false }) {
                             products.forEach { p ->
@@ -729,7 +810,7 @@ private fun AddDeliveryLineDialog(
                                 readOnly = true,
                                 label = { Text("Batch Override (Owner/Admin)") },
                                 trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = batchExpanded) },
-                                modifier = Modifier.menuAnchor().fillMaxWidth()
+                                modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth()
                             )
                             ExposedDropdownMenu(expanded = batchExpanded, onDismissRequest = { batchExpanded = false }) {
                                 DropdownMenuItem(
@@ -890,7 +971,7 @@ private fun DeliveryDetailSubScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(line.productName, style = MaterialTheme.typography.titleSmall)
-                        MonoCodeText("Batch ${line.batchNumber} • Qty ${line.quantity} ${line.unit}")
+                        MonoCodeText("Batch ${line.batchNumber} • Qty ${line.quantity} ${line.unit} • Tax ${line.taxCategory} (${MoneyMath.formatBpsAsPercent(line.taxRateBps.toInt())})")
                         Text(
                             "Price ${MoneyMath.formatMinor(line.unitPriceMinor, sym)}" +
                                 if (line.discountBps > 0L) " • Disc ${MoneyMath.formatBpsAsPercent(line.discountBps.toInt())}" else "",
@@ -1008,7 +1089,7 @@ private fun QuickDeliveryPaymentDialog(
                         readOnly = true,
                         label = { Text("Payment Method") },
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = methodExpanded) },
-                        modifier = Modifier.menuAnchor().fillMaxWidth()
+                        modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth()
                     )
                     ExposedDropdownMenu(expanded = methodExpanded, onDismissRequest = { methodExpanded = false }) {
                         PaymentMethod.entries.forEach { m ->

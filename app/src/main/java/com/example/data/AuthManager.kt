@@ -122,6 +122,55 @@ fun onGoogleSignInClicked(
 }
 
 /**
+ * Forces a fresh Google Sign-In credential via Credential Manager and re-authenticates the current
+ * Firebase user before sensitive Owner actions such as Primary Ownership Transfer.
+ */
+fun reauthenticateWithGoogle(
+    context: Context,
+    credentialManager: CredentialManager,
+    onReauthSuccess: () -> Unit,
+    onReauthError: (String) -> Unit,
+    onReauthCancelled: () -> Unit,
+    scope: CoroutineScope
+) {
+    val currentUser = Firebase.auth.currentUser
+    if (currentUser == null) {
+        onReauthError("You must be signed in before re-authenticating.")
+        return
+    }
+    val clientId = try {
+        context.getString(R.string.default_web_client_id)
+    } catch (_: Exception) {
+        onReauthError("Google Sign-In configuration missing: default_web_client_id not found.")
+        return
+    }
+    val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
+    val request = GetCredentialRequest.Builder()
+        .addCredentialOption(signInOption)
+        .build()
+    scope.launch {
+        try {
+            val activityContext = context as? Activity ?: context
+            val cred = credentialManager.getCredential(activityContext, request).credential
+            if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                val idToken = GoogleIdTokenCredential.createFrom(cred.data).idToken
+                val firebaseCred = GoogleAuthProvider.getCredential(idToken, null)
+                currentUser.reauthenticate(firebaseCred).await()
+                onReauthSuccess()
+            } else {
+                onReauthError("Re-authentication failed: unexpected credential type.")
+            }
+        } catch (e: GetCredentialCancellationException) {
+            Log.w("Auth", "Google re-authentication cancelled: ${e.message}", e)
+            onReauthCancelled()
+        } catch (e: Exception) {
+            Log.e("Auth", "Google re-authentication failed", e)
+            onReauthError(e.localizedMessage ?: "Google re-authentication failed. Ownership was not transferred.")
+        }
+    }
+}
+
+/**
  * Safe sign-out wrapped in NonCancellable to clear Credential Manager state before signing out.
  */
 fun signOutSafely(

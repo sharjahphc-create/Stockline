@@ -370,6 +370,13 @@ object PdfDocumentGenerator {
         return file
     }
 
+    fun writeBytesExport(context: Context, fileName: String, bytes: ByteArray): File {
+        val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+        val file = File(dir, fileName)
+        FileOutputStream(file).use { it.write(bytes) }
+        return file
+    }
+
     private fun savePdf(context: Context, doc: PdfDocument, fileName: String): File {
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
         val file = File(dir, fileName)

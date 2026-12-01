@@ -19,13 +19,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.filled.AddBusiness
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.LocalShipping
-import androidx.compose.material.icons.outlined.Logout
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -37,6 +37,7 @@ import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -57,12 +58,14 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.data.attemptAutoSignIn
 import com.example.data.onGoogleSignInClicked
+import com.example.domain.CurrencyOption
 import com.example.domain.MoneyMath
 import com.example.ui.components.StockCard
 
@@ -104,7 +107,7 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.img_stockline_hero_1796108377698),
-                    contentDescription = "StockLine wholesale warehouse and dispatch illustration",
+                    contentDescription = stringResource(R.string.app_name),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(210.dp)
@@ -117,7 +120,7 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Image(
                         painter = painterResource(id = R.drawable.img_stockline_icon_clean),
-                        contentDescription = "StockLine logo",
+                        contentDescription = stringResource(R.string.app_name),
                         modifier = Modifier
                             .size(44.dp)
                             .clip(RoundedCornerShape(12.dp))
@@ -125,12 +128,12 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                     Spacer(modifier = Modifier.width(12.dp))
                     Column {
                         Text(
-                            text = "StockLine",
+                            text = stringResource(R.string.app_name),
                             style = MaterialTheme.typography.headlineLarge,
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "Distribution & Inventory Control",
+                            text = stringResource(R.string.app_subtitle),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.secondary
                         )
@@ -139,7 +142,7 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
 
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
-                    text = "Your stock. Your deliveries. Your business under control.",
+                    text = stringResource(R.string.app_tagline),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onBackground
                 )
@@ -151,9 +154,21 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        FeatureRow(Icons.Outlined.Inventory2, "FEFO Batch & Expiry Engine", "Ledger-derived stock that blocks expired lots automatically.")
-                        FeatureRow(Icons.Outlined.LocalShipping, "Atomic Deliveries & Payments", "Deduct stock, track receivables, and generate printable PDFs.")
-                        FeatureRow(Icons.Outlined.VerifiedUser, "Multi-Tenant RBAC Security", "Strict business isolation with Owner, Admin, and User roles.")
+                        FeatureRow(
+                            Icons.Outlined.Inventory2,
+                            stringResource(R.string.auth_feature_fefo_title),
+                            stringResource(R.string.auth_feature_fefo_desc)
+                        )
+                        FeatureRow(
+                            Icons.Outlined.LocalShipping,
+                            stringResource(R.string.auth_feature_atomic_title),
+                            stringResource(R.string.auth_feature_atomic_desc)
+                        )
+                        FeatureRow(
+                            Icons.Outlined.VerifiedUser,
+                            stringResource(R.string.auth_feature_rbac_title),
+                            stringResource(R.string.auth_feature_rbac_desc)
+                        )
                     }
                 }
 
@@ -203,10 +218,10 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                             strokeWidth = 2.dp
                         )
                         Spacer(modifier = Modifier.width(10.dp))
-                        Text("Signing in...")
+                        Text(stringResource(R.string.auth_signing_in))
                     } else {
                         Text(
-                            text = "Sign in with Google",
+                            text = stringResource(R.string.auth_sign_in_google),
                             style = MaterialTheme.typography.labelLarge
                         )
                     }
@@ -214,7 +229,7 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
 
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(
-                    text = "Individual Google accounts • Cloud-synced Firestore tenant isolation",
+                    text = stringResource(R.string.auth_footer),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -249,8 +264,17 @@ fun WorkspaceSetupScreen(
     userDisplayName: String,
     busy: Boolean,
     onCreateBusiness: (
-        name: String, country: String, currencyCode: String, taxEnabled: Boolean,
-        taxName: String, taxRateBps: Long, taxInclusive: Boolean, address: String, phone: String
+        name: String,
+        country: String,
+        currencyCode: String,
+        taxEnabled: Boolean,
+        taxName: String,
+        taxRateBps: Long,
+        customTaxRateBps: Long,
+        taxInclusive: Boolean,
+        timeZone: String,
+        address: String,
+        phone: String
     ) -> Unit,
     onLaunchDemo: () -> Unit,
     onJoinInvite: (String) -> Unit,
@@ -258,12 +282,17 @@ fun WorkspaceSetupScreen(
 ) {
     var mode by remember { mutableStateOf("CHOOSE") } // CHOOSE, CREATE, JOIN
     var bizName by remember { mutableStateOf("") }
-    var selectedCurrency by remember { mutableStateOf(MoneyMath.supportedCurrencies.first()) } // PHP default
+    // FIX 9: No hardcoded Philippines / PHP / 12% VAT default. Owner selects their country first.
+    var selectedCountryOption by remember { mutableStateOf<CurrencyOption?>(null) }
+    var countryExpanded by remember { mutableStateOf(false) }
+    var selectedCurrency by remember { mutableStateOf<CurrencyOption?>(null) }
     var currencyExpanded by remember { mutableStateOf(false) }
-    var country by remember { mutableStateOf(selectedCurrency.defaultCountry) }
+    var country by remember { mutableStateOf("") }
+    var timeZone by remember { mutableStateOf("UTC") }
     var taxEnabled by remember { mutableStateOf(true) }
-    var taxName by remember { mutableStateOf(selectedCurrency.defaultTaxName) }
-    var taxRateText by remember { mutableStateOf("12") }
+    var taxName by remember { mutableStateOf("VAT") }
+    var taxRateText by remember { mutableStateOf("") }
+    var customTaxRateText by remember { mutableStateOf("0") }
     var taxInclusive by remember { mutableStateOf(false) }
     var address by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
@@ -290,18 +319,18 @@ fun WorkspaceSetupScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
-                        Text("Welcome, $userDisplayName", style = MaterialTheme.typography.headlineMedium)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(stringResource(R.string.setup_welcome, userDisplayName), style = MaterialTheme.typography.headlineMedium)
                         Text(
-                            "Set up or join an isolated StockLine business workspace.",
+                            stringResource(R.string.setup_subtitle),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     TextButton(onClick = onSignOut) {
-                        Icon(Icons.Outlined.Logout, contentDescription = "Sign out", modifier = Modifier.size(18.dp))
+                        Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = stringResource(R.string.action_sign_out), modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Sign Out")
+                        Text(stringResource(R.string.action_sign_out))
                     }
                 }
 
@@ -312,9 +341,9 @@ fun WorkspaceSetupScreen(
                                 Icon(Icons.Filled.AddBusiness, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp))
                                 Spacer(modifier = Modifier.width(14.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text("Create New Business", style = MaterialTheme.typography.titleMedium)
+                                    Text(stringResource(R.string.setup_create_title), style = MaterialTheme.typography.titleMedium)
                                     Text(
-                                        "Start a clean production workspace as Primary Owner. Default currency PHP (configurable).",
+                                        stringResource(R.string.setup_create_desc),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -327,9 +356,9 @@ fun WorkspaceSetupScreen(
                                 Icon(Icons.Filled.Key, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(32.dp))
                                 Spacer(modifier = Modifier.width(14.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text("Join Team via Invite Code", style = MaterialTheme.typography.titleMedium)
+                                    Text(stringResource(R.string.setup_join_title), style = MaterialTheme.typography.titleMedium)
                                     Text(
-                                        "Enter an invite code issued by your business Owner or Admin.",
+                                        stringResource(R.string.setup_join_desc),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -345,10 +374,10 @@ fun WorkspaceSetupScreen(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(Icons.Filled.Science, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(26.dp))
                                     Spacer(modifier = Modifier.width(10.dp))
-                                    Text("Launch Interactive Demo Workspace", style = MaterialTheme.typography.titleMedium)
+                                    Text(stringResource(R.string.setup_demo_title), style = MaterialTheme.typography.titleMedium)
                                 }
                                 Text(
-                                    "Creates a clearly badged DEMO business with realistic Philippine wholesale products, FEFO expiring/expired batches, shops, deliveries, and partial payments so you can test every feature immediately.",
+                                    stringResource(R.string.setup_demo_desc),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -360,9 +389,9 @@ fun WorkspaceSetupScreen(
                                     if (busy) {
                                         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                                         Spacer(modifier = Modifier.width(8.dp))
-                                        Text("Seeding Demo Workspace...")
+                                        Text(stringResource(R.string.setup_demo_seeding))
                                     } else {
-                                        Text("Launch Demo Workspace (PHP)")
+                                        Text(stringResource(R.string.setup_demo_button))
                                     }
                                 }
                             }
@@ -372,27 +401,68 @@ fun WorkspaceSetupScreen(
                     "CREATE" -> {
                         StockCard(modifier = Modifier.fillMaxWidth()) {
                             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text("Business Profile", style = MaterialTheme.typography.titleLarge)
+                                Text(stringResource(R.string.setup_business_profile), style = MaterialTheme.typography.titleLarge)
                                 OutlinedTextField(
                                     value = bizName,
                                     onValueChange = { bizName = it },
-                                    label = { Text("Business Name *") },
-                                    placeholder = { Text("e.g. Metro Fresh Distributors") },
+                                    label = { Text(stringResource(R.string.setup_business_name_label)) },
+                                    placeholder = { Text(stringResource(R.string.setup_business_name_hint)) },
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth().testTag("create_business_name_input")
                                 )
+
+                                // FIX 9: Country-first selection that populates currency, tax rate, and timezone
+                                ExposedDropdownMenuBox(
+                                    expanded = countryExpanded,
+                                    onExpandedChange = { countryExpanded = it }
+                                ) {
+                                    OutlinedTextField(
+                                        value = selectedCountryOption?.let {
+                                            "${it.defaultCountry} (${it.code} • ${it.defaultTaxName} ${MoneyMath.formatBpsAsPercent(it.defaultTaxRateBps)})"
+                                        } ?: country.ifBlank { "" },
+                                        onValueChange = {},
+                                        readOnly = true,
+                                        label = { Text(stringResource(R.string.setup_country_label)) },
+                                        placeholder = { Text(stringResource(R.string.setup_country_placeholder)) },
+                                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = countryExpanded) },
+                                        modifier = Modifier
+                                            .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                            .fillMaxWidth()
+                                            .testTag("setup_country_dropdown")
+                                    )
+                                    ExposedDropdownMenu(expanded = countryExpanded, onDismissRequest = { countryExpanded = false }) {
+                                        MoneyMath.supportedCurrencies.forEach { option ->
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text("${option.defaultCountry} — ${option.code} (${option.defaultTaxName} ${MoneyMath.formatBpsAsPercent(option.defaultTaxRateBps)})")
+                                                },
+                                                onClick = {
+                                                    selectedCountryOption = option
+                                                    selectedCurrency = option
+                                                    country = option.defaultCountry
+                                                    timeZone = option.defaultTimeZone
+                                                    taxName = option.defaultTaxName
+                                                    taxRateText = (option.defaultTaxRateBps / 100.0).toString().removeSuffix(".0")
+                                                    countryExpanded = false
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
 
                                 ExposedDropdownMenuBox(
                                     expanded = currencyExpanded,
                                     onExpandedChange = { currencyExpanded = it }
                                 ) {
                                     OutlinedTextField(
-                                        value = "${selectedCurrency.code} (${selectedCurrency.symbol.trim()}) — ${selectedCurrency.name}",
+                                        value = selectedCurrency?.let { "${it.code} (${it.symbol.trim()}) — ${it.name}" } ?: "",
                                         onValueChange = {},
                                         readOnly = true,
-                                        label = { Text("Currency") },
+                                        label = { Text(stringResource(R.string.setup_currency_label)) },
                                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = currencyExpanded) },
-                                        modifier = Modifier.menuAnchor().fillMaxWidth()
+                                        modifier = Modifier
+                                            .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                            .fillMaxWidth()
                                     )
                                     ExposedDropdownMenu(expanded = currencyExpanded, onDismissRequest = { currencyExpanded = false }) {
                                         MoneyMath.supportedCurrencies.forEach { option ->
@@ -400,9 +470,6 @@ fun WorkspaceSetupScreen(
                                                 text = { Text("${option.code} (${option.symbol.trim()}) — ${option.name}") },
                                                 onClick = {
                                                     selectedCurrency = option
-                                                    country = option.defaultCountry
-                                                    taxName = option.defaultTaxName
-                                                    taxRateText = (option.defaultTaxRateBps / 100.0).toString().removeSuffix(".0")
                                                     currencyExpanded = false
                                                 }
                                             )
@@ -411,9 +478,9 @@ fun WorkspaceSetupScreen(
                                 }
 
                                 OutlinedTextField(
-                                    value = country,
-                                    onValueChange = { country = it },
-                                    label = { Text("Country") },
+                                    value = timeZone,
+                                    onValueChange = { timeZone = it },
+                                    label = { Text(stringResource(R.string.setup_timezone_label)) },
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth()
                                 )
@@ -423,7 +490,7 @@ fun WorkspaceSetupScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text("Enable Tax (VAT / GST / Sales Tax)", style = MaterialTheme.typography.bodyMedium)
+                                    Text(stringResource(R.string.setup_enable_tax), style = MaterialTheme.typography.bodyMedium)
                                     Switch(checked = taxEnabled, onCheckedChange = { taxEnabled = it })
                                 }
 
@@ -432,24 +499,31 @@ fun WorkspaceSetupScreen(
                                         OutlinedTextField(
                                             value = taxName,
                                             onValueChange = { taxName = it },
-                                            label = { Text("Tax Name") },
+                                            label = { Text(stringResource(R.string.setup_tax_name_label)) },
                                             singleLine = true,
                                             modifier = Modifier.weight(1f)
                                         )
                                         OutlinedTextField(
                                             value = taxRateText,
                                             onValueChange = { taxRateText = it },
-                                            label = { Text("Rate (%)") },
+                                            label = { Text(stringResource(R.string.setup_tax_rate_label)) },
                                             singleLine = true,
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
+                                    OutlinedTextField(
+                                        value = customTaxRateText,
+                                        onValueChange = { customTaxRateText = it },
+                                        label = { Text(stringResource(R.string.setup_custom_tax_rate_label)) },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text("Prices are Tax-Inclusive", style = MaterialTheme.typography.bodyMedium)
+                                        Text(stringResource(R.string.setup_tax_inclusive), style = MaterialTheme.typography.bodyMedium)
                                         Switch(checked = taxInclusive, onCheckedChange = { taxInclusive = it })
                                     }
                                 }
@@ -457,33 +531,44 @@ fun WorkspaceSetupScreen(
                                 OutlinedTextField(
                                     value = phone,
                                     onValueChange = { phone = it },
-                                    label = { Text("Business Phone") },
+                                    label = { Text(stringResource(R.string.setup_phone_label)) },
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth()
                                 )
                                 OutlinedTextField(
                                     value = address,
                                     onValueChange = { address = it },
-                                    label = { Text("Warehouse / Office Address") },
+                                    label = { Text(stringResource(R.string.setup_address_label)) },
                                     modifier = Modifier.fillMaxWidth()
                                 )
 
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                                     OutlinedButton(onClick = { mode = "CHOOSE" }, modifier = Modifier.weight(1f).height(48.dp)) {
-                                        Text("Back")
+                                        Text(stringResource(R.string.action_back))
                                     }
                                     Button(
                                         onClick = {
-                                            val bps = (MoneyMath.parsePercentToBps(taxRateText) ?: 1200).toLong()
+                                            val curr = selectedCurrency ?: return@Button
+                                            val bps = (MoneyMath.parsePercentToBps(taxRateText) ?: curr.defaultTaxRateBps).toLong()
+                                            val customBps = (MoneyMath.parsePercentToBps(customTaxRateText) ?: 0).toLong()
                                             onCreateBusiness(
-                                                bizName, country, selectedCurrency.code,
-                                                taxEnabled, taxName, bps, taxInclusive, address, phone
+                                                bizName,
+                                                country.ifBlank { curr.defaultCountry },
+                                                curr.code,
+                                                taxEnabled,
+                                                taxName,
+                                                bps,
+                                                customBps,
+                                                taxInclusive,
+                                                timeZone.ifBlank { curr.defaultTimeZone },
+                                                address,
+                                                phone
                                             )
                                         },
-                                        enabled = !busy && bizName.trim().length >= 2,
+                                        enabled = !busy && bizName.trim().length >= 2 && selectedCurrency != null,
                                         modifier = Modifier.weight(1.4f).height(48.dp).testTag("create_business_submit")
                                     ) {
-                                        Text(if (busy) "Creating..." else "Create Business")
+                                        Text(stringResource(if (busy) R.string.setup_creating else R.string.setup_create_submit))
                                     }
                                 }
                             }
@@ -493,30 +578,30 @@ fun WorkspaceSetupScreen(
                     "JOIN" -> {
                         StockCard(modifier = Modifier.fillMaxWidth()) {
                             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text("Join Existing Business", style = MaterialTheme.typography.titleLarge)
+                                Text(stringResource(R.string.setup_join_heading), style = MaterialTheme.typography.titleLarge)
                                 Text(
-                                    "Ask your Owner or Admin to generate an invite code under Employees.",
+                                    stringResource(R.string.setup_join_hint),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 OutlinedTextField(
                                     value = inviteCode,
                                     onValueChange = { inviteCode = it.uppercase() },
-                                    label = { Text("Invite Code") },
+                                    label = { Text(stringResource(R.string.setup_invite_code_label)) },
                                     placeholder = { Text("e.g. SL-A4K9M2P7") },
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth().testTag("join_invite_code_input")
                                 )
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                                     OutlinedButton(onClick = { mode = "CHOOSE" }, modifier = Modifier.weight(1f).height(48.dp)) {
-                                        Text("Back")
+                                        Text(stringResource(R.string.action_back))
                                     }
                                     Button(
                                         onClick = { onJoinInvite(inviteCode) },
                                         enabled = !busy && inviteCode.trim().length >= 4,
                                         modifier = Modifier.weight(1.4f).height(48.dp).testTag("join_business_submit")
                                     ) {
-                                        Text(if (busy) "Joining..." else "Join Workspace")
+                                        Text(stringResource(if (busy) R.string.setup_joining else R.string.setup_join_submit))
                                     }
                                 }
                             }
@@ -548,13 +633,13 @@ fun DeactivatedAccessScreen(
             ) {
                 Icon(
                     imageVector = Icons.Filled.Lock,
-                    contentDescription = "Access revoked",
+                    contentDescription = stringResource(R.string.access_deactivated_title),
                     tint = MaterialTheme.colorScheme.error,
                     modifier = Modifier.size(44.dp)
                 )
-                Text("Access Deactivated", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.access_deactivated_title), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 Text(
-                    "Your employee access to $businessName has been deactivated. Your historical transaction records remain intact for audit compliance.",
+                    stringResource(R.string.access_deactivated_desc, businessName),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -563,7 +648,7 @@ fun DeactivatedAccessScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                     modifier = Modifier.fillMaxWidth().height(48.dp)
                 ) {
-                    Text("Sign Out")
+                    Text(stringResource(R.string.action_sign_out))
                 }
             }
         }

@@ -55,8 +55,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.annotation.StringRes
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -111,17 +113,17 @@ class MainActivity : ComponentActivity() {
 }
 
 private enum class MainTab(
-    val adminLabel: String,
-    val userLabel: String,
+    @StringRes val adminLabelRes: Int,
+    @StringRes val userLabelRes: Int,
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector,
     val testTag: String
 ) {
-    DASHBOARD("Dashboard", "Home", Icons.Filled.Dashboard, Icons.Outlined.Dashboard, "nav_dashboard"),
-    INVENTORY("Inventory", "Stock", Icons.Filled.Inventory2, Icons.Outlined.Inventory2, "nav_inventory"),
-    SHOPS("Shops", "Shops", Icons.Filled.Storefront, Icons.Outlined.Storefront, "nav_shops"),
-    DELIVERIES("Deliveries", "Deliveries", Icons.Filled.LocalShipping, Icons.Outlined.LocalShipping, "nav_deliveries"),
-    MORE("More", "Account", Icons.Filled.Menu, Icons.Outlined.Menu, "nav_more")
+    DASHBOARD(R.string.nav_dashboard, R.string.nav_home, Icons.Filled.Dashboard, Icons.Outlined.Dashboard, "nav_dashboard"),
+    INVENTORY(R.string.nav_inventory, R.string.nav_stock, Icons.Filled.Inventory2, Icons.Outlined.Inventory2, "nav_inventory"),
+    SHOPS(R.string.nav_shops, R.string.nav_shops, Icons.Filled.Storefront, Icons.Outlined.Storefront, "nav_shops"),
+    DELIVERIES(R.string.nav_deliveries, R.string.nav_deliveries, Icons.Filled.LocalShipping, Icons.Outlined.LocalShipping, "nav_deliveries"),
+    MORE(R.string.nav_more, R.string.nav_account, Icons.Filled.Menu, Icons.Outlined.Menu, "nav_more")
 }
 
 @Composable
@@ -203,16 +205,16 @@ private fun StockLineAuthenticatedShell(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     CircularProgressIndicator()
                     Spacer(modifier = Modifier.height(12.dp))
-                    Text("Syncing StockLine workspace...", style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(R.string.syncing_workspace), style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
         is UiState.Error -> {
             Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Unable to load workspace", style = MaterialTheme.typography.titleLarge)
+                    Text(stringResource(R.string.unable_to_load_workspace), style = MaterialTheme.typography.titleLarge)
                     Text(state.message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Button(onClick = performSignOut) { Text("Sign Out & Retry") }
+                    Button(onClick = performSignOut) { Text(stringResource(R.string.action_sign_out_retry)) }
                 }
             }
         }
@@ -237,8 +239,20 @@ private fun StockLineAuthenticatedShell(
                         WorkspaceSetupScreen(
                             userDisplayName = data.userProfile?.displayName?.ifBlank { displayName } ?: displayName,
                             busy = busy,
-                            onCreateBusiness = { name, country, curr, taxEn, taxName, taxBps, taxInc, addr, phone ->
-                                viewModel.createBusiness(name, country, curr, taxEn, taxName, taxBps, taxInc, addr, phone) {
+                            onCreateBusiness = { name, country, curr, taxEn, taxName, taxBps, customTaxBps, taxInc, tz, addr, phone ->
+                                viewModel.createBusiness(
+                                    name = name,
+                                    country = country,
+                                    currencyCode = curr,
+                                    taxEnabled = taxEn,
+                                    taxName = taxName,
+                                    taxRateBps = taxBps,
+                                    customTaxRateBps = customTaxBps,
+                                    taxInclusive = taxInc,
+                                    timeZone = tz,
+                                    address = addr,
+                                    phone = phone
+                                ) {
                                     forceSetupOverlay = false
                                 }
                             },
@@ -265,7 +279,7 @@ private fun StockLineAuthenticatedShell(
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             CircularProgressIndicator()
                             Spacer(modifier = Modifier.height(10.dp))
-                            Text("Loading business ledger...", style = MaterialTheme.typography.bodyMedium)
+                            Text(stringResource(R.string.loading_business_ledger), style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                 }
@@ -313,7 +327,7 @@ private fun StockLineMainShell(
                     NavigationBar {
                         MainTab.entries.forEach { tab ->
                             val selected = selectedTab == tab
-                            val label = if (data.isAdminOrOwner) tab.adminLabel else tab.userLabel
+                            val label = stringResource(if (data.isAdminOrOwner) tab.adminLabelRes else tab.userLabelRes)
                             NavigationBarItem(
                                 selected = selected,
                                 onClick = { selectedTab = tab },
@@ -336,7 +350,7 @@ private fun StockLineMainShell(
                     NavigationRail(modifier = Modifier.fillMaxHeight()) {
                         MainTab.entries.forEach { tab ->
                             val selected = selectedTab == tab
-                            val label = if (data.isAdminOrOwner) tab.adminLabel else tab.userLabel
+                            val label = stringResource(if (data.isAdminOrOwner) tab.adminLabelRes else tab.userLabelRes)
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = { selectedTab = tab },

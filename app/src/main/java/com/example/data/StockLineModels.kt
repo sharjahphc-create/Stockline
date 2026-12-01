@@ -26,7 +26,7 @@ enum class PaymentMethod(val label: String) {
     CASH("Cash"),
     BANK_TRANSFER("Bank Transfer"),
     CHECK("Check"),
-    MOBILE_MONEY("Mobile Money / GCash"),
+    MOBILE_MONEY("Mobile Money"),
     CARD("Card");
 
     companion object {
@@ -66,7 +66,7 @@ data class BusinessLink(
     val businessId: String = "",
     val businessName: String = "",
     val role: String = MemberRole.USER.name,
-    val currencyCode: String = "PHP",
+    val currencyCode: String = "",
     val status: String = MemberStatus.ACTIVE.name,
     val demoWorkspace: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -96,16 +96,17 @@ data class Business(
     val name: String = "",
     val ownerUid: String = "",
     val ownerEmail: String = "",
-    val country: String = "Philippines",
-    val currencyCode: String = "PHP",
-    val currencySymbol: String = "₱",
+    val country: String = "",
+    val currencyCode: String = "",
+    val currencySymbol: String = "",
     val address: String = "",
     val phone: String = "",
     val email: String = "",
     val taxRegistrationNumber: String = "",
-    val taxEnabled: Boolean = true,
-    val taxName: String = "VAT",
-    val taxRateBps: Long = 1200L,
+    val taxEnabled: Boolean = false,
+    val taxName: String = "Tax",
+    val taxRateBps: Long = 0L,
+    val customTaxRateBps: Long = 0L,
     val taxInclusive: Boolean = false,
     val invoicePrefix: String = "INV",
     val deliveryPrefix: String = "DN",
@@ -116,7 +117,7 @@ data class Business(
     val nextCreditNoteSeq: Long = 1L,
     val nextPoSeq: Long = 1L,
     val dateFormat: String = "yyyy-MM-dd",
-    val timeZone: String = "Asia/Manila",
+    val timeZone: String = "UTC",
     val language: String = "en",
     val defaultUnit: String = "case",
     val invoiceFooter: String = "Thank you for your business.",
@@ -160,14 +161,25 @@ data class Product(
     val sellingPriceMinor: Long = 0L,
     val minStockLevel: Long = 10L,
     val currentStock: Long = 0L,
+    val lastMovementId: String = "",
     val taxCategory: String = "STANDARD",
+    val customTaxRateBps: Long = 0L,
     val taxExempt: Boolean = false,
     val imageUrl: String = "",
     val archived: Boolean = false,
     val createdByUid: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    fun parsedTaxCategory(): com.example.domain.TaxCategory {
+        val raw = com.example.domain.TaxCategory.fromRaw(taxCategory)
+        return if (taxExempt && raw == com.example.domain.TaxCategory.STANDARD) {
+            com.example.domain.TaxCategory.EXEMPT
+        } else {
+            raw
+        }
+    }
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -247,6 +259,8 @@ data class DeliveryLineItem(
     val unitCostMinor: Long = 0L,
     val unitPriceMinor: Long = 0L,
     val discountBps: Long = 0L,
+    val taxCategory: String = "STANDARD",
+    val taxRateBps: Long = 0L,
     val taxExempt: Boolean = false,
     val netBeforeTaxMinor: Long = 0L,
     val taxMinor: Long = 0L,
@@ -264,6 +278,8 @@ data class DeliveryLineItem(
         "unitCostMinor" to unitCostMinor,
         "unitPriceMinor" to unitPriceMinor,
         "discountBps" to discountBps,
+        "taxCategory" to taxCategory,
+        "taxRateBps" to taxRateBps,
         "taxExempt" to taxExempt,
         "netBeforeTaxMinor" to netBeforeTaxMinor,
         "taxMinor" to taxMinor,
@@ -278,6 +294,7 @@ data class Delivery(
     val businessId: String = "",
     val deliveryNumber: String = "",
     val invoiceNumber: String = "",
+    val invoiceId: String = "",
     val customerId: String = "",
     val customerName: String = "",
     val customerPhone: String = "",
@@ -294,10 +311,10 @@ data class Delivery(
     val paidAmountMinor: Long = 0L,
     val creditedAmountMinor: Long = 0L,
     val balanceDueMinor: Long = 0L,
-    val taxName: String = "VAT",
-    val taxRateBps: Long = 1200L,
+    val taxName: String = "Tax",
+    val taxRateBps: Long = 0L,
     val taxInclusive: Boolean = false,
-    val currencyCode: String = "PHP",
+    val currencyCode: String = "",
     val notes: String = "",
     val items: List<DeliveryLineItem> = emptyList(),
     val idempotencyKey: String = "",
@@ -311,6 +328,53 @@ data class Delivery(
 
 @Keep
 @IgnoreExtraProperties
+data class Invoice(
+    @DocumentId val id: String = "",
+    val businessId: String = "",
+    val invoiceNumber: String = "",
+    val deliveryId: String = "",
+    val deliveryNumber: String = "",
+    val customerId: String = "",
+    val customerName: String = "",
+    val issueEpochMillis: Long = 0L,
+    val dueEpochMillis: Long = 0L,
+    val status: String = "ISSUED",
+    val paymentStatus: String = "UNPAID",
+    val subtotalMinor: Long = 0L,
+    val discountMinor: Long = 0L,
+    val taxMinor: Long = 0L,
+    val totalMinor: Long = 0L,
+    val paidAmountMinor: Long = 0L,
+    val creditedAmountMinor: Long = 0L,
+    val balanceDueMinor: Long = 0L,
+    val currencyCode: String = "",
+    val taxName: String = "Tax",
+    val taxRateBps: Long = 0L,
+    val taxInclusive: Boolean = false,
+    val items: List<DeliveryLineItem> = emptyList(),
+    val createdByUid: String = "",
+    val createdByName: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PaymentAllocation(
+    @DocumentId val id: String = "",
+    val businessId: String = "",
+    val paymentId: String = "",
+    val invoiceId: String = "",
+    val deliveryId: String = "",
+    val invoiceNumber: String = "",
+    val customerId: String = "",
+    val allocatedMinor: Long = 0L,
+    val createdByUid: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
 data class Payment(
     @DocumentId val id: String = "",
     val businessId: String = "",
@@ -319,6 +383,7 @@ data class Payment(
     val deliveryId: String = "",
     val invoiceNumber: String = "",
     val amountMinor: Long = 0L,
+    val unallocatedMinor: Long = 0L,
     val method: String = PaymentMethod.CASH.name,
     val reference: String = "",
     val notes: String = "",
@@ -437,7 +502,7 @@ data class CreditNote(
     val returnId: String = "",
     val amountMinor: Long = 0L,
     val reason: String = "",
-    val currencyCode: String = "PHP",
+    val currencyCode: String = "",
     val issuedByUid: String = "",
     val issuedByName: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
@@ -467,7 +532,7 @@ data class BackupRecord(
     @DocumentId val id: String = "",
     val businessId: String = "",
     val backupType: String = "MANUAL",
-    val destination: String = "Google Drive / Local SAF",
+    val destination: String = "Manual Encrypted File (Device Storage)",
     val status: String = "VERIFIED",
     val encrypted: Boolean = true,
     val sha256Checksum: String = "",

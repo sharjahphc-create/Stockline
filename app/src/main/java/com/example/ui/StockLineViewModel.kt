@@ -16,10 +16,12 @@ import com.example.data.Customer
 import com.example.data.Delivery
 import com.example.data.DeliveryCartLineInput
 import com.example.data.InventoryRepository
+import com.example.data.Invoice
 import com.example.data.MemberRole
 import com.example.data.MemberStatus
 import com.example.data.OperationsRepository
 import com.example.data.Payment
+import com.example.data.PaymentAllocation
 import com.example.data.PaymentMethod
 import com.example.data.Product
 import com.example.data.ProductReturn
@@ -30,6 +32,7 @@ import com.example.data.StockMovement
 import com.example.data.Supplier
 import com.example.data.UserProfile
 import com.example.data.friendlyErrorMessage
+import com.example.domain.PlannedInvoiceAllocation
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -42,7 +45,6 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -63,7 +65,9 @@ data class WorkspaceData(
     val stockMovements: List<StockMovement> = emptyList(),
     val customers: List<Customer> = emptyList(),
     val deliveries: List<Delivery> = emptyList(),
+    val invoices: List<Invoice> = emptyList(),
     val payments: List<Payment> = emptyList(),
+    val paymentAllocations: List<PaymentAllocation> = emptyList(),
     val suppliers: List<Supplier> = emptyList(),
     val purchaseOrders: List<PurchaseOrder> = emptyList(),
     val returns: List<ProductReturn> = emptyList(),
@@ -156,14 +160,15 @@ class StockLineViewModel(
         else businessRepo.observeBusiness(bizId).safeCatch(null)
     }
 
-    // Core operational collections (accessible to ACTIVE OWNER, ADMIN, USER)
     private data class CoreOpsBundle(
         val products: List<Product> = emptyList(),
         val batches: List<Batch> = emptyList(),
         val stockMovements: List<StockMovement> = emptyList(),
         val customers: List<Customer> = emptyList(),
         val deliveries: List<Delivery> = emptyList(),
+        val invoices: List<Invoice> = emptyList(),
         val payments: List<Payment> = emptyList(),
+        val paymentAllocations: List<PaymentAllocation> = emptyList(),
         val returns: List<ProductReturn> = emptyList(),
         val creditNotes: List<CreditNote> = emptyList()
     )
@@ -183,22 +188,29 @@ class StockLineViewModel(
             val salesFlow = combine(
                 operationsRepo.observeCustomers(bizId).safeCatch(emptyList()),
                 operationsRepo.observeDeliveries(bizId).safeCatch(emptyList()),
-                operationsRepo.observePayments(bizId).safeCatch(emptyList())
-            ) { custs, dels, pays -> Triple(custs, dels, pays) }
+                operationsRepo.observeInvoices(bizId).safeCatch(emptyList())
+            ) { custs, dels, invs -> Triple(custs, dels, invs) }
+
+            val payFlow = combine(
+                operationsRepo.observePayments(bizId).safeCatch(emptyList()),
+                operationsRepo.observePaymentAllocations(bizId).safeCatch(emptyList())
+            ) { pays, allocs -> Pair(pays, allocs) }
 
             val retFlow = combine(
                 operationsRepo.observeReturns(bizId).safeCatch(emptyList()),
                 operationsRepo.observeCreditNotes(bizId).safeCatch(emptyList())
             ) { rets, cns -> Pair(rets, cns) }
 
-            combine(invFlow, salesFlow, retFlow) { inv, sales, ret ->
+            combine(invFlow, salesFlow, payFlow, retFlow) { inv, sales, pay, ret ->
                 CoreOpsBundle(
                     products = inv.first,
                     batches = inv.second,
                     stockMovements = inv.third,
                     customers = sales.first,
                     deliveries = sales.second,
-                    payments = sales.third,
+                    invoices = sales.third,
+                    payments = pay.first,
+                    paymentAllocations = pay.second,
                     returns = ret.first,
                     creditNotes = ret.second
                 )
@@ -206,7 +218,6 @@ class StockLineViewModel(
         }
     }
 
-    // Privileged collections (subscribed ONLY when role allows — zero PERMISSION_DENIED noise!)
     private data class PrivilegedBundle(
         val members: List<BusinessMember> = emptyList(),
         val suppliers: List<Supplier> = emptyList(),
@@ -262,7 +273,9 @@ class StockLineViewModel(
                 stockMovements = core.stockMovements,
                 customers = core.customers,
                 deliveries = core.deliveries,
+                invoices = core.invoices,
                 payments = core.payments,
+                paymentAllocations = core.paymentAllocations,
                 suppliers = priv.suppliers,
                 purchaseOrders = priv.purchaseOrders,
                 returns = core.returns,
@@ -322,20 +335,33 @@ class StockLineViewModel(
         taxEnabled: Boolean,
         taxName: String,
         taxRateBps: Long,
+        customTaxRateBps: Long = 0L,
         taxInclusive: Boolean,
+        timeZone: String = "",
         address: String,
         phone: String,
         onCreated: () -> Unit = {}
     ) {
         launchMutation("Business '$name' created.", onCreated) {
             businessRepo.createBusiness(
-                name, country, currencyCode, taxEnabled, taxName, taxRateBps, taxInclusive, address, phone, demoWorkspace = false
+                name = name,
+                country = country,
+                currencyCode = currencyCode,
+                taxEnabled = taxEnabled,
+                taxName = taxName,
+                taxRateBps = taxRateBps,
+                customTaxRateBps = customTaxRateBps,
+                taxInclusive = taxInclusive,
+                timeZone = timeZone,
+                address = address,
+                phone = phone,
+                demoWorkspace = false
             ).onSuccess { newId -> _selectedBusinessIdOverride.value = newId }
         }
     }
 
     fun launchDemoWorkspace(onCreated: () -> Unit = {}) {
-        launchMutation("Demo workspace ready with sample products, FEFO batches, shops, and deliveries.", onCreated) {
+        launchMutation("Demo workspace ready with sample products, FEFO batches, shops, and invoices.", onCreated) {
             backupRepo.seedDemoWorkspace(businessRepo, inventoryRepo, operationsRepo)
                 .onSuccess { newId -> _selectedBusinessIdOverride.value = newId }
         }
@@ -353,14 +379,27 @@ class StockLineViewModel(
     fun createProduct(
         sku: String, barcode: String, name: String, description: String, category: String,
         unit: String, purchaseCostMinor: Long, sellingPriceMinor: Long, minStockLevel: Long,
-        taxExempt: Boolean, onDone: () -> Unit = {}
+        taxExempt: Boolean, taxCategory: String = if (taxExempt) "EXEMPT" else "STANDARD",
+        customTaxRateBps: Long = 0L, onDone: () -> Unit = {}
     ) {
         val data = currentData() ?: return
         val bizId = data.activeBusiness?.id ?: return
         launchMutation("Product '$name' created (0 stock — receive a batch to add stock).", onDone) {
             inventoryRepo.createProduct(
-                bizId, sku, barcode, name, description, category, unit,
-                purchaseCostMinor, sellingPriceMinor, minStockLevel, taxExempt, data.currentRole
+                businessId = bizId,
+                sku = sku,
+                barcode = barcode,
+                name = name,
+                description = description,
+                category = category,
+                unit = unit,
+                purchaseCostMinor = purchaseCostMinor,
+                sellingPriceMinor = sellingPriceMinor,
+                minStockLevel = minStockLevel,
+                taxExempt = taxExempt,
+                actorRole = data.currentRole,
+                taxCategory = taxCategory,
+                customTaxRateBps = customTaxRateBps
             )
         }
     }
@@ -368,14 +407,30 @@ class StockLineViewModel(
     fun updateProduct(
         product: Product, sku: String, barcode: String, name: String, description: String,
         category: String, unit: String, purchaseCostMinor: Long, sellingPriceMinor: Long,
-        minStockLevel: Long, taxExempt: Boolean, archived: Boolean, onDone: () -> Unit = {}
+        minStockLevel: Long, taxExempt: Boolean, archived: Boolean,
+        taxCategory: String = if (taxExempt) "EXEMPT" else "STANDARD",
+        customTaxRateBps: Long = 0L, onDone: () -> Unit = {}
     ) {
         val data = currentData() ?: return
         val bizId = data.activeBusiness?.id ?: return
         launchMutation(if (archived) "Product archived." else "Product updated.", onDone) {
             inventoryRepo.updateProduct(
-                bizId, product, sku, barcode, name, description, category, unit,
-                purchaseCostMinor, sellingPriceMinor, minStockLevel, taxExempt, archived, data.currentRole
+                businessId = bizId,
+                product = product,
+                sku = sku,
+                barcode = barcode,
+                name = name,
+                description = description,
+                category = category,
+                unit = unit,
+                purchaseCostMinor = purchaseCostMinor,
+                sellingPriceMinor = sellingPriceMinor,
+                minStockLevel = minStockLevel,
+                taxExempt = taxExempt,
+                archived = archived,
+                actorRole = data.currentRole,
+                taxCategory = taxCategory,
+                customTaxRateBps = customTaxRateBps
             )
         }
     }
@@ -446,7 +501,7 @@ class StockLineViewModel(
     ) {
         val data = currentData() ?: return
         val biz = data.activeBusiness ?: return
-        launchMutation("Delivery committed atomically with FEFO batch deduction.", onDone) {
+        launchMutation("Delivery & invoice committed atomically with FEFO batch deduction.", onDone) {
             operationsRepo.createAtomicDelivery(
                 business = biz,
                 customer = customer,
@@ -483,6 +538,39 @@ class StockLineViewModel(
         launchMutation("Payment recorded and customer balance updated.", onDone) {
             operationsRepo.recordAtomicPayment(
                 bizId, customer, targetDelivery, amountMinor, method, reference, notes, idempotencyKey, data.currentRole
+            )
+        }
+    }
+
+    fun recordMultiInvoicePayment(
+        customer: Customer,
+        plannedAllocations: List<PlannedInvoiceAllocation>,
+        totalAmountMinor: Long,
+        method: PaymentMethod,
+        reference: String,
+        notes: String,
+        idempotencyKey: String,
+        onDone: () -> Unit = {}
+    ) {
+        val data = currentData() ?: return
+        val bizId = data.activeBusiness?.id ?: return
+        val invCount = plannedAllocations.count { it.allocatedMinor > 0L }
+        val msg = if (invCount > 1) {
+            "Payment allocated across $invCount invoices and balance updated."
+        } else {
+            "Payment recorded and customer balance updated."
+        }
+        launchMutation(msg, onDone) {
+            operationsRepo.recordMultiInvoicePayment(
+                businessId = bizId,
+                customer = customer,
+                plannedAllocations = plannedAllocations,
+                totalAmountMinor = totalAmountMinor,
+                method = method,
+                reference = reference,
+                notes = notes,
+                idempotencyKey = idempotencyKey,
+                actorRole = data.currentRole
             )
         }
     }
@@ -594,7 +682,8 @@ class StockLineViewModel(
     fun saveBusinessSettings(
         name: String, country: String, currencyCode: String, address: String, phone: String,
         email: String, taxRegistrationNumber: String, taxEnabled: Boolean, taxName: String,
-        taxRateBps: Long, taxInclusive: Boolean, invoicePrefix: String, deliveryPrefix: String,
+        taxRateBps: Long, customTaxRateBps: Long = 0L, taxInclusive: Boolean,
+        invoicePrefix: String, deliveryPrefix: String,
         creditNotePrefix: String, poPrefix: String, dateFormat: String, timeZone: String,
         language: String, defaultUnit: String, invoiceFooter: String
     ) {
@@ -602,9 +691,28 @@ class StockLineViewModel(
         val bizId = data.activeBusiness?.id ?: return
         launchMutation("Business settings saved.") {
             businessRepo.updateBusinessSettings(
-                bizId, name, country, currencyCode, address, phone, email, taxRegistrationNumber,
-                taxEnabled, taxName, taxRateBps, taxInclusive, invoicePrefix, deliveryPrefix,
-                creditNotePrefix, poPrefix, dateFormat, timeZone, language, defaultUnit, invoiceFooter
+                businessId = bizId,
+                name = name,
+                country = country,
+                currencyCode = currencyCode,
+                address = address,
+                phone = phone,
+                email = email,
+                taxRegistrationNumber = taxRegistrationNumber,
+                taxEnabled = taxEnabled,
+                taxName = taxName,
+                taxRateBps = taxRateBps,
+                customTaxRateBps = customTaxRateBps,
+                taxInclusive = taxInclusive,
+                invoicePrefix = invoicePrefix,
+                deliveryPrefix = deliveryPrefix,
+                creditNotePrefix = creditNotePrefix,
+                poPrefix = poPrefix,
+                dateFormat = dateFormat,
+                timeZone = timeZone,
+                language = language,
+                defaultUnit = defaultUnit,
+                invoiceFooter = invoiceFooter
             )
         }
     }
@@ -630,7 +738,9 @@ class StockLineViewModel(
                     movements = data.stockMovements,
                     customers = data.customers,
                     deliveries = data.deliveries,
+                    invoices = data.invoices,
                     payments = data.payments,
+                    paymentAllocations = data.paymentAllocations,
                     suppliers = data.suppliers,
                     purchaseOrders = data.purchaseOrders,
                     returns = data.returns,
@@ -639,7 +749,7 @@ class StockLineViewModel(
                     auditLogs = data.auditLogs,
                     passphrase = passphrase
                 ).onSuccess { result ->
-                    showMessage("Encrypted AES-256-GCM backup verified (${result.recordCount} records). Save to Google Drive or device.")
+                    showMessage("Manual encrypted backup file ready (${result.recordCount} records). Save it using the Android file picker.")
                     onEncryptedReady(result)
                 }.onFailure { err ->
                     showMessage(friendlyErrorMessage(err), isError = true)
@@ -650,13 +760,13 @@ class StockLineViewModel(
         }
     }
 
-    fun restoreFromEncryptedBackup(envelopeJson: String, passphrase: String) {
+    fun restoreSettingsFromEncryptedFile(envelopeJson: String, passphrase: String) {
         val data = currentData() ?: return
         val biz = data.activeBusiness ?: return
         viewModelScope.launch {
             _busy.value = true
             try {
-                backupRepo.verifyAndRestoreBackup(biz, envelopeJson, passphrase)
+                backupRepo.verifyAndRestoreSettingsOnly(biz, envelopeJson, passphrase)
                     .onSuccess { msg -> showMessage(msg) }
                     .onFailure { err -> showMessage(friendlyErrorMessage(err, "Decryption or verification failed."), isError = true) }
             } finally {
@@ -669,9 +779,21 @@ class StockLineViewModel(
         val data = currentData() ?: return "{}"
         val biz = data.activeBusiness ?: return "{}"
         return backupRepo.buildBusinessSnapshotJson(
-            biz, data.products, data.batches, data.stockMovements, data.customers,
-            data.deliveries, data.payments, data.suppliers, data.purchaseOrders,
-            data.returns, data.creditNotes, data.members, data.auditLogs
+            business = biz,
+            products = data.products,
+            batches = data.batches,
+            movements = data.stockMovements,
+            customers = data.customers,
+            deliveries = data.deliveries,
+            invoices = data.invoices,
+            payments = data.payments,
+            paymentAllocations = data.paymentAllocations,
+            suppliers = data.suppliers,
+            purchaseOrders = data.purchaseOrders,
+            returns = data.returns,
+            creditNotes = data.creditNotes,
+            members = data.members,
+            auditLogs = data.auditLogs
         )
     }
 }

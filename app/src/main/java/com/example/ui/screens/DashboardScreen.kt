@@ -40,9 +40,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.domain.FefoAllocator
 import com.example.domain.MoneyMath
 import com.example.domain.PdfDocumentGenerator
@@ -196,7 +198,7 @@ fun DashboardScreen(
                 ) {
                     Icon(Icons.Filled.AddShoppingCart, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("New Delivery", maxLines = 1)
+                    Text(stringResource(R.string.dashboard_new_delivery), maxLines = 1)
                 }
                 FilledTonalButton(
                     onClick = onQuickRecordPayment,
@@ -204,7 +206,7 @@ fun DashboardScreen(
                 ) {
                     Icon(Icons.Filled.Payments, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Record Payment", maxLines = 1)
+                    Text(stringResource(R.string.dashboard_record_payment), maxLines = 1)
                 }
             }
         }
@@ -228,7 +230,7 @@ fun DashboardScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                         KpiMetricCard(
-                            title = "Outstanding Receivables",
+                            title = stringResource(R.string.dashboard_receivables),
                             value = MoneyMath.formatMinor(totalReceivables, sym),
                             subtitle = "${data.customers.count { !it.archived && it.outstandingBalanceMinor > 0L }} shops owing",
                             icon = Icons.Outlined.AccountBalanceWallet,
@@ -248,7 +250,7 @@ fun DashboardScreen(
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                         KpiMetricCard(
-                            title = "Gross Profit",
+                            title = stringResource(R.string.dashboard_gross_profit),
                             value = MoneyMath.formatMinor(grossProfitMinor, sym),
                             subtitle = "Margin $marginPct",
                             icon = Icons.Outlined.TrendingUp,
@@ -256,7 +258,7 @@ fun DashboardScreen(
                             modifier = Modifier.weight(1f)
                         )
                         KpiMetricCard(
-                            title = "Overdue Payments",
+                            title = stringResource(R.string.dashboard_overdue_payments),
                             value = MoneyMath.formatMinor(overdueTotalMinor, sym),
                             subtitle = "${overdueDeliveries.size} overdue invoices",
                             icon = Icons.Outlined.ReportProblem,
@@ -274,7 +276,7 @@ fun DashboardScreen(
                 val myPayments = data.payments.filter { it.recordedByUid == currentUserId && it.status == "POSTED" }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     KpiMetricCard(
-                        title = "My Deliveries",
+                        title = stringResource(R.string.dashboard_my_deliveries),
                         value = myDeliveries.size.toString(),
                         subtitle = "Recorded by you",
                         icon = Icons.Outlined.LocalShipping,
@@ -283,7 +285,7 @@ fun DashboardScreen(
                         onClick = onNavigateDeliveries
                     )
                     KpiMetricCard(
-                        title = "My Payments",
+                        title = stringResource(R.string.dashboard_my_payments),
                         value = myPayments.size.toString(),
                         subtitle = "Collections logged",
                         icon = Icons.Outlined.AccountBalanceWallet,
@@ -297,7 +299,7 @@ fun DashboardScreen(
 
         // Batch Expiry & Low Stock Operational Alerts
         item {
-            SectionHeader("Stock & Expiry Watch", actionLabel = "Inventory", onAction = onNavigateInventory)
+            SectionHeader(stringResource(R.string.dashboard_stock_watch), actionLabel = stringResource(R.string.nav_inventory), onAction = onNavigateInventory)
         }
         item {
             StockCard(modifier = Modifier.fillMaxWidth()) {
@@ -415,7 +417,7 @@ fun DashboardScreen(
         // Recent Deliveries
         item {
             SectionHeader(
-                title = if (data.isAdminOrOwner) "Recent Deliveries" else "My Recent Deliveries",
+                title = stringResource(if (data.isAdminOrOwner) R.string.dashboard_recent_deliveries else R.string.dashboard_my_recent_deliveries),
                 actionLabel = "See All",
                 onAction = onNavigateDeliveries
             )
@@ -478,7 +480,7 @@ fun DashboardScreen(
         // Recent Business Activity (Owner/Admin)
         if (data.isAdminOrOwner && data.auditLogs.isNotEmpty()) {
             item {
-                SectionHeader("Recent Business Activity")
+                SectionHeader(stringResource(R.string.dashboard_recent_activity))
             }
             items(data.auditLogs.take(4), key = { it.id }) { log ->
                 StockCard(modifier = Modifier.fillMaxWidth()) {

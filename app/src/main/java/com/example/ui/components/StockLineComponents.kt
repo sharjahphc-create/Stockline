@@ -36,9 +36,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.MemberRole
 import com.example.ui.theme.CodeMonoStyle
 import com.example.ui.theme.MoneyLargeStyle
@@ -188,7 +190,7 @@ fun DemoWorkspaceBanner(modifier: Modifier = Modifier) {
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = "DEMO WORKSPACE — Sample wholesale data enabled for testing",
+                text = stringResource(R.string.demo_workspace_banner),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onTertiaryContainer,
                 maxLines = 2
@@ -208,13 +210,13 @@ fun CloudSyncStatusBadge(modifier: Modifier = Modifier) {
     ) {
         Icon(
             imageVector = Icons.Outlined.CloudDone,
-            contentDescription = "Cloud sync active",
+            contentDescription = stringResource(R.string.cloud_sync_badge),
             tint = MaterialTheme.colorScheme.secondary,
             modifier = Modifier.size(14.dp)
         )
         Spacer(modifier = Modifier.width(4.dp))
         Text(
-            text = "Live Cloud • Online",
+            text = stringResource(R.string.cloud_sync_badge),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSecondaryContainer
         )
@@ -263,13 +265,13 @@ fun SearchInputBar(
             .testTag(testTag),
         placeholder = { Text(placeholder, style = MaterialTheme.typography.bodyMedium) },
         leadingIcon = {
-            Icon(Icons.Outlined.Search, contentDescription = "Search")
+            Icon(Icons.Outlined.Search, contentDescription = stringResource(R.string.action_search))
         },
         trailingIcon = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (query.isNotEmpty()) {
                     IconButton(onClick = { onQueryChange("") }) {
-                        Icon(Icons.Outlined.Close, contentDescription = "Clear search")
+                        Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.action_clear_search))
                     }
                 }
                 trailingContent?.invoke()
@@ -382,7 +384,7 @@ fun ConfirmDestructiveDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel")
+                Text(stringResource(R.string.action_cancel))
             }
         }
     )

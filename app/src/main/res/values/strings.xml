@@ -1,3 +1,210 @@
 <resources>
     <string name="app_name">StockLine</string>
+    <string name="app_tagline">Your stock. Your deliveries. Your business under control.</string>
+    <string name="app_subtitle">Distribution &amp; Inventory Control</string>
+
+    <!-- Common Actions -->
+    <string name="action_back">Back</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_save">Save</string>
+    <string name="action_done">Done</string>
+    <string name="action_switch">Switch</string>
+    <string name="action_sign_out">Sign Out</string>
+    <string name="action_sign_out_retry">Sign Out &amp; Retry</string>
+    <string name="action_use_code">Use Code</string>
+    <string name="action_clear_search">Clear search</string>
+    <string name="action_search">Search</string>
+
+    <!-- Navigation -->
+    <string name="nav_dashboard">Dashboard</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_inventory">Inventory</string>
+    <string name="nav_stock">Stock</string>
+    <string name="nav_shops">Shops</string>
+    <string name="nav_deliveries">Deliveries</string>
+    <string name="nav_more">More</string>
+    <string name="nav_account">Account</string>
+
+    <!-- Loading & Error -->
+    <string name="syncing_workspace">Syncing StockLine workspace…</string>
+    <string name="loading_business_ledger">Loading business ledger…</string>
+    <string name="unable_to_load_workspace">Unable to load workspace</string>
+    <string name="demo_workspace_banner">DEMO WORKSPACE — Sample wholesale data enabled for testing</string>
+    <string name="cloud_sync_badge">Live Cloud • Online</string>
+
+    <!-- Auth & Setup -->
+    <string name="auth_sign_in_google">Sign in with Google</string>
+    <string name="auth_signing_in">Signing in…</string>
+    <string name="auth_footer">Individual Google accounts • Cloud-synced Firestore tenant isolation</string>
+    <string name="auth_feature_fefo_title">FEFO Batch &amp; Expiry Engine</string>
+    <string name="auth_feature_fefo_desc">Ledger-derived stock that blocks expired lots automatically.</string>
+    <string name="auth_feature_atomic_title">Atomic Deliveries &amp; Payments</string>
+    <string name="auth_feature_atomic_desc">Deduct stock, allocate payments across invoices, and share PDFs.</string>
+    <string name="auth_feature_rbac_title">Multi-Tenant RBAC Security</string>
+    <string name="auth_feature_rbac_desc">Strict business isolation with Owner, Admin, and User roles.</string>
+
+    <string name="setup_welcome">Welcome, %1$s</string>
+    <string name="setup_subtitle">Set up or join an isolated StockLine business workspace.</string>
+    <string name="setup_create_title">Create New Business</string>
+    <string name="setup_create_desc">Start a clean workspace as Primary Owner. Select your country to set currency, tax rate, and timezone.</string>
+    <string name="setup_join_title">Join Team via Invite Code</string>
+    <string name="setup_join_desc">Enter an invite code issued by your business Owner or Admin.</string>
+    <string name="setup_demo_title">Launch Interactive Demo Workspace</string>
+    <string name="setup_demo_desc">Creates a clearly badged DEMO business (UAE / AED / 5% VAT) with sample wholesale products, FEFO expiring/expired batches, shops, deliveries, and partial payments.</string>
+    <string name="setup_demo_button">Launch Demo Workspace (AED)</string>
+    <string name="setup_demo_seeding">Seeding Demo Workspace…</string>
+    <string name="setup_business_profile">Business Profile</string>
+    <string name="setup_business_name_label">Business Name *</string>
+    <string name="setup_business_name_hint">e.g. Gulf Fresh Distributors LLC</string>
+    <string name="setup_country_label">Country *</string>
+    <string name="setup_country_placeholder">Select Country</string>
+    <string name="setup_currency_label">Currency</string>
+    <string name="setup_timezone_label">Timezone</string>
+    <string name="setup_enable_tax">Enable Tax (VAT / GST / Sales Tax)</string>
+    <string name="setup_tax_name_label">Tax Name</string>
+    <string name="setup_tax_rate_label">Standard Rate (%)</string>
+    <string name="setup_custom_tax_rate_label">Custom Category Rate (%)</string>
+    <string name="setup_tax_inclusive">Prices are Tax-Inclusive</string>
+    <string name="setup_phone_label">Business Phone</string>
+    <string name="setup_address_label">Warehouse / Office Address</string>
+    <string name="setup_create_submit">Create Business</string>
+    <string name="setup_creating">Creating…</string>
+    <string name="setup_join_heading">Join Existing Business</string>
+    <string name="setup_join_hint">Ask your Owner or Admin to generate an invite code under Employees.</string>
+    <string name="setup_invite_code_label">Invite Code</string>
+    <string name="setup_join_submit">Join Workspace</string>
+    <string name="setup_joining">Joining…</string>
+    <string name="access_deactivated_title">Access Deactivated</string>
+    <string name="access_deactivated_desc">Your employee access to %1$s has been deactivated. Your historical transaction records remain intact for audit compliance.</string>
+
+    <!-- Dashboard -->
+    <string name="dashboard_new_delivery">New Delivery</string>
+    <string name="dashboard_record_payment">Record Payment</string>
+    <string name="dashboard_receivables">Outstanding Receivables</string>
+    <string name="dashboard_gross_profit">Gross Profit</string>
+    <string name="dashboard_overdue_payments">Overdue Payments</string>
+    <string name="dashboard_my_deliveries">My Deliveries</string>
+    <string name="dashboard_my_payments">My Payments</string>
+    <string name="dashboard_stock_watch">Stock &amp; Expiry Watch</string>
+    <string name="dashboard_follow_up_shops">Shops Requiring Follow-Up</string>
+    <string name="dashboard_recent_deliveries">Recent Deliveries</string>
+    <string name="dashboard_my_recent_deliveries">My Recent Deliveries</string>
+    <string name="dashboard_recent_activity">Recent Business Activity</string>
+
+    <!-- Inventory & Reconciliation -->
+    <string name="inventory_tab_products">Products</string>
+    <string name="inventory_tab_batches">Batches</string>
+    <string name="inventory_tab_ledger">Ledger</string>
+    <string name="inventory_search_products">Search name, SKU, barcode…</string>
+    <string name="inventory_search_batches">Search batch or product…</string>
+    <string name="inventory_filter_low_stock">Low Stock</string>
+    <string name="inventory_filter_archived">Include Archived</string>
+    <string name="inventory_reconcile_btn">Reconcile Stock</string>
+    <string name="inventory_reconcile_title">Stock vs. Batch Reconciliation</string>
+    <string name="inventory_reconcile_ok">All %1$d active products match their batch remaining totals.</string>
+    <string name="inventory_reconcile_mismatch_banner">%1$d product(s) have a mismatch between currentStock and batch sums. Tap to inspect.</string>
+    <string name="inventory_reconcile_mismatch_hint">Stock discrepancies should only be corrected through audited batch adjustments.</string>
+    <string name="inventory_scan_receive">Scan to Receive</string>
+    <string name="inventory_add_product">Add Product</string>
+    <string name="inventory_edit_product">Edit Product</string>
+    <string name="inventory_tax_category_label">Tax Category</string>
+    <string name="inventory_custom_rate_label">Product Custom Rate % (optional)</string>
+
+    <!-- Barcode Scanner -->
+    <string name="scanner_title_search">Scan Product Barcode</string>
+    <string name="scanner_title_receive">Scan Barcode to Receive Stock</string>
+    <string name="scanner_title_assign">Scan Barcode for Product</string>
+    <string name="scanner_title_delivery">Scan Barcode to Add to Delivery</string>
+    <string name="scanner_camera_unavailable">Camera unavailable</string>
+    <string name="scanner_permission_denied_note">Camera permission is not granted. You can grant camera access or type / scan with a Bluetooth/USB barcode scanner below.</string>
+    <string name="scanner_camera_bind_failed">Camera preview unavailable on this device. Use manual or Bluetooth/USB scanner input below.</string>
+    <string name="scanner_grant_camera">Grant Camera Permission</string>
+    <string name="scanner_manual_or_bluetooth_label">Manual / Bluetooth / USB Scanner Input</string>
+    <string name="scanner_manual_placeholder">Scan or type barcode / SKU</string>
+
+    <!-- Shops & Multi-Invoice Payments -->
+    <string name="shops_search_hint">Search shops, contacts, phones…</string>
+    <string name="shops_filter_all">All Shops</string>
+    <string name="shops_filter_due">With Balance</string>
+    <string name="shops_filter_overdue">Overdue</string>
+    <string name="shops_filter_paid">Paid</string>
+    <string name="payment_dialog_title">Record Payment: %1$s</string>
+    <string name="payment_mode_fifo">Auto-split oldest first</string>
+    <string name="payment_mode_custom">Custom per invoice</string>
+    <string name="payment_amount_label">Total Amount Paid (%1$s) *</string>
+    <string name="payment_method_label">Payment Method</string>
+    <string name="payment_reference_label">Reference / Receipt #</string>
+    <string name="payment_notes_label">Notes</string>
+    <string name="payment_post_button">Post Payment</string>
+    <string name="payment_unallocated_credit">Unallocated account credit: %1$s</string>
+
+    <!-- Deliveries -->
+    <string name="deliveries_title">Deliveries &amp; Invoices</string>
+    <string name="deliveries_subtitle">Atomic FEFO stock deduction &amp; printable PDF documents</string>
+    <string name="deliveries_new_title">New Delivery Note</string>
+    <string name="deliveries_scan_add">Scan Barcode</string>
+
+    <!-- More Hub & Exports -->
+    <string name="more_title_admin">Operations &amp; Governance</string>
+    <string name="more_title_user">Account &amp; Returns</string>
+    <string name="more_returns_title">Returns &amp; Credit Notes</string>
+    <string name="more_reports_title">Financial Reports &amp; Exports</string>
+    <string name="more_reports_subtitle">Revenue, COGS, Gross Profit, Tax Summary, CSV &amp; Excel (.xlsx) Exports</string>
+    <string name="more_suppliers_title">Suppliers &amp; Purchase Orders</string>
+    <string name="more_employees_title">Employees, Roles &amp; Ownership</string>
+    <string name="more_audit_title">Immutable Audit Trail</string>
+    <string name="more_backups_title">Encrypted Backups &amp; Settings Restore</string>
+    <string name="more_backups_subtitle">Manual encrypted file export • On-device WorkManager schedule • Settings-only device restore</string>
+    <string name="more_settings_owner_title">Business Settings &amp; Account</string>
+    <string name="more_settings_user_title">Workspace, Theme &amp; Account</string>
+
+    <string name="exports_section_title">Data Exports (CSV &amp; Excel .xlsx)</string>
+    <string name="exports_products">Products</string>
+    <string name="exports_customers">Customers</string>
+    <string name="exports_deliveries">Deliveries</string>
+    <string name="exports_payments">Payments</string>
+    <string name="exports_movements">Stock Movements</string>
+    <string name="exports_owner_json">Owner-Only Full JSON Export</string>
+
+    <!-- Ownership Transfer -->
+    <string name="employees_title">Employees &amp; Access Control</string>
+    <string name="employees_subtitle">Server-enforced OWNER, ADMIN &amp; USER roles</string>
+    <string name="ownership_transfer_title">Primary Ownership Transfer</string>
+    <string name="ownership_transfer_desc">Each business must always have exactly one Primary Owner. Requires fresh Google re-authentication and typed TRANSFER confirmation; updates ownerUid and both roles atomically in a Firestore transaction.</string>
+    <string name="ownership_transfer_confirm_title">Confirm Ownership Transfer</string>
+    <string name="ownership_transfer_reauth_note">After tapping Transfer Ownership, you will be prompted to re-authenticate with Google before any change is made.</string>
+    <string name="ownership_transfer_type_label">Type TRANSFER to confirm</string>
+    <string name="ownership_transfer_button">Re-Authenticate &amp; Transfer</string>
+    <string name="ownership_transfer_cancelled">Google re-authentication cancelled. Ownership was not transferred.</string>
+
+    <!-- Backups (Honest Wording + Device-Only Schedule) -->
+    <string name="backups_title">Encrypted Backups &amp; Restore</string>
+    <string name="backups_subtitle">Manual AES-256-GCM file export • On-device schedule • Settings-only client restore</string>
+    <string name="backups_manual_title">Manual Encrypted File Backup</string>
+    <string name="backups_manual_desc">Exports a single AES-256-GCM encrypted snapshot file via the Android file picker (you choose where to save it). Automatic Google Drive backup and 30-daily / 12-monthly cloud retention are NOT active on this device—they require deploying the server-side Cloud Function and Cloud Scheduler.</string>
+    <string name="backups_passphrase_label">Backup Passphrase (min 8 characters) *</string>
+    <string name="backups_create_btn">Create &amp; Save Manual Encrypted File</string>
+    <string name="backups_encrypting">Encrypting &amp; Verifying…</string>
+    <string name="backups_json_export_btn">Owner JSON Export</string>
+    <string name="backups_restore_settings_btn">Restore Business Settings Only</string>
+    <string name="backups_restore_dialog_title">Restore Business Settings Only</string>
+    <string name="backups_restore_dialog_desc">On-device restore updates BUSINESS SETTINGS ONLY (name, currency, tax settings, prefixes, footer). It does NOT restore products, batches, stock, customers, deliveries, invoices, or payments. The PRE_RESTORE log written by this device is an audit marker, not a full data copy. Full multi-collection restore with a real pre-restore snapshot runs via the Owner-only restoreBusinessBackup Cloud Function.</string>
+    <string name="backups_decryption_passphrase_label">Decryption Passphrase *</string>
+    <string name="backups_restore_confirm_btn">Restore Settings Only</string>
+
+    <string name="backups_device_schedule_title">Scheduled Encrypted Backup (Runs on this device only)</string>
+    <string name="backups_device_schedule_desc">Uses Android WorkManager to save an AES-256-GCM encrypted snapshot (key stored in Android Keystore) into this device\'s private app storage every 24 hours and keeps the latest 30 local files. Runs on this device only—does not upload to Google Drive.</string>
+    <string name="backups_device_schedule_toggle">Enable Daily Backup (Runs on this device only)</string>
+    <string name="backups_device_run_now">Run On-Device Backup Now</string>
+
+    <!-- Settings -->
+    <string name="settings_title_owner">Business Settings &amp; Account</string>
+    <string name="settings_title_user">Workspace &amp; Account</string>
+    <string name="settings_workspaces">Your Workspaces</string>
+    <string name="settings_new_join_demo">New / Join / Demo</string>
+    <string name="settings_appearance_sync">Appearance &amp; Sync</string>
+    <string name="settings_sync_note">Real-time cloud sync via Firebase Firestore. Atomic delivery and payment transactions require an active internet connection; offline transaction queueing is not implemented.</string>
+    <string name="settings_business_config">Business Configuration (Owner Only)</string>
+    <string name="settings_save_btn">Save Business Settings</string>
+    <string name="settings_close_btn">Close Business Workspace</string>
 </resources>

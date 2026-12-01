@@ -83,7 +83,9 @@ class InventoryRepository(
         sellingPriceMinor: Long,
         minStockLevel: Long,
         taxExempt: Boolean,
-        actorRole: MemberRole
+        actorRole: MemberRole,
+        taxCategory: String = if (taxExempt) "EXEMPT" else "STANDARD",
+        customTaxRateBps: Long = 0L
     ): Result<String> {
         val ref = db.collection("businesses").document(businessId).collection("products").document()
         return try {
@@ -91,6 +93,7 @@ class InventoryRepository(
             require(sku.trim().isNotEmpty()) { "SKU is required." }
             require(name.trim().isNotEmpty()) { "Product name is required." }
             require(purchaseCostMinor >= 0L && sellingPriceMinor >= 0L) { "Prices cannot be negative." }
+            val resolvedCategory = taxCategory.trim().uppercase().ifBlank { if (taxExempt) "EXEMPT" else "STANDARD" }
             val nowTs = FieldValue.serverTimestamp()
             val payload = mapOf(
                 "businessId" to businessId,
@@ -104,8 +107,10 @@ class InventoryRepository(
                 "sellingPriceMinor" to sellingPriceMinor,
                 "minStockLevel" to minStockLevel.coerceAtLeast(0L),
                 "currentStock" to 0L, // Stock MUST enter via ledger movements!
-                "taxCategory" to if (taxExempt) "EXEMPT" else "STANDARD",
-                "taxExempt" to taxExempt,
+                "lastMovementId" to "",
+                "taxCategory" to resolvedCategory.take(40),
+                "customTaxRateBps" to customTaxRateBps.coerceIn(0L, 10000L),
+                "taxExempt" to (resolvedCategory == "EXEMPT" || taxExempt),
                 "imageUrl" to "",
                 "archived" to false,
                 "createdByUid" to uid,
@@ -151,12 +156,15 @@ class InventoryRepository(
         minStockLevel: Long,
         taxExempt: Boolean,
         archived: Boolean,
-        actorRole: MemberRole
+        actorRole: MemberRole,
+        taxCategory: String = if (taxExempt) "EXEMPT" else "STANDARD",
+        customTaxRateBps: Long = 0L
     ): Result<Unit> {
         val ref = db.collection("businesses").document(businessId).collection("products").document(product.id)
         return try {
             val uid = requireUserId()
             require(sku.trim().isNotEmpty() && name.trim().isNotEmpty()) { "SKU and Name are required." }
+            val resolvedCategory = taxCategory.trim().uppercase().ifBlank { if (taxExempt) "EXEMPT" else "STANDARD" }
             val nowTs = FieldValue.serverTimestamp()
             val updates = mapOf(
                 "sku" to sku.trim().uppercase().take(64),
@@ -168,8 +176,9 @@ class InventoryRepository(
                 "purchaseCostMinor" to purchaseCostMinor.coerceAtLeast(0L),
                 "sellingPriceMinor" to sellingPriceMinor.coerceAtLeast(0L),
                 "minStockLevel" to minStockLevel.coerceAtLeast(0L),
-                "taxCategory" to if (taxExempt) "EXEMPT" else "STANDARD",
-                "taxExempt" to taxExempt,
+                "taxCategory" to resolvedCategory.take(40),
+                "customTaxRateBps" to customTaxRateBps.coerceIn(0L, 10000L),
+                "taxExempt" to (resolvedCategory == "EXEMPT" || taxExempt),
                 "archived" to archived,
                 "updatedAt" to nowTs
             )
@@ -276,7 +285,7 @@ class InventoryRepository(
                 )
                 tx.update(
                     productRef,
-                    mapOf("currentStock" to newStock, "updatedAt" to nowTs)
+                    mapOf("currentStock" to newStock, "lastMovementId" to movementRef.id, "updatedAt" to nowTs)
                 )
                 tx.set(
                     auditRef,
@@ -353,7 +362,7 @@ class InventoryRepository(
                 )
                 tx.update(
                     productRef,
-                    mapOf("currentStock" to newProdStock, "updatedAt" to nowTs)
+                    mapOf("currentStock" to newProdStock, "lastMovementId" to movementRef.id, "updatedAt" to nowTs)
                 )
                 tx.set(
                     movementRef,

@@ -39,6 +39,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -47,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,13 +56,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.Customer
 import com.example.data.Delivery
 import com.example.data.PaymentMethod
 import com.example.domain.MoneyMath
+import com.example.domain.OpenInvoiceCandidate
+import com.example.domain.PaymentAllocator
 import com.example.domain.PdfDocumentGenerator
+import com.example.domain.PlannedInvoiceAllocation
 import com.example.ui.StockLineViewModel
 import com.example.ui.WorkspaceData
 import com.example.ui.components.EmptyStateCard
@@ -172,11 +179,17 @@ fun ShopsScreen(
                 SearchInputBar(
                     query = search,
                     onQueryChange = { search = it },
-                    placeholder = "Search shops, contacts, phones...",
+                    placeholder = stringResource(R.string.shops_search_hint),
                     testTag = "shops_search_input"
                 )
+                val filterOptions = listOf(
+                    "ALL" to stringResource(R.string.shops_filter_all),
+                    "DUE" to stringResource(R.string.shops_filter_due),
+                    "OVERDUE" to stringResource(R.string.shops_filter_overdue),
+                    "PAID" to stringResource(R.string.shops_filter_paid)
+                )
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("ALL" to "All Shops", "DUE" to "With Balance", "OVERDUE" to "Overdue", "PAID" to "Paid").forEach { (key, label) ->
+                    filterOptions.forEach { (key, label) ->
                         item {
                             FilterChip(selected = filterMode == key, onClick = { filterMode = key }, label = { Text(label) })
                         }
@@ -301,20 +314,47 @@ fun ShopsScreen(
     }
 
     paymentTargetCustomer?.let { shop ->
-        val openInvoices = data.deliveries.filter {
+        val invoiceDocs = data.invoices.filter {
             it.customerId == shop.id && it.status != "REVERSED" && it.balanceDueMinor > 0L
         }
+        val invoiceDeliveryIds = invoiceDocs.map { it.deliveryId }.toSet()
+        val legacyDeliveryCandidates = data.deliveries
+            .filter {
+                it.customerId == shop.id &&
+                    it.status != "REVERSED" &&
+                    it.balanceDueMinor > 0L &&
+                    it.id !in invoiceDeliveryIds
+            }
+            .map { d ->
+                OpenInvoiceCandidate(
+                    invoiceId = d.invoiceId.ifBlank { d.id },
+                    deliveryId = d.id,
+                    invoiceNumber = d.invoiceNumber,
+                    dueEpochMillis = d.dueEpochMillis,
+                    balanceDueMinor = d.balanceDueMinor
+                )
+            }
+        val openCandidates = invoiceDocs.map { inv ->
+            OpenInvoiceCandidate(
+                invoiceId = inv.id,
+                deliveryId = inv.deliveryId,
+                invoiceNumber = inv.invoiceNumber,
+                dueEpochMillis = inv.dueEpochMillis,
+                balanceDueMinor = inv.balanceDueMinor
+            )
+        } + legacyDeliveryCandidates
+
         RecordPaymentDialog(
             customer = shop,
             currencySymbol = sym,
-            openInvoices = openInvoices,
+            openInvoices = openCandidates,
             busy = busy,
             onDismiss = { paymentTargetCustomer = null },
-            onConfirm = { delivery, amountMinor, method, ref, notes ->
-                viewModel.recordPayment(
+            onConfirm = { allocations, totalMinor, method, ref, notes ->
+                viewModel.recordMultiInvoicePayment(
                     customer = shop,
-                    targetDelivery = delivery,
-                    amountMinor = amountMinor,
+                    plannedAllocations = allocations,
+                    totalAmountMinor = totalMinor,
                     method = method,
                     reference = ref,
                     notes = notes,
@@ -461,13 +501,29 @@ private fun ShopDetailView(
 
         item { SectionHeader("Payment History (${payments.size})") }
         items(payments, key = { it.id }) { pay ->
+            val allocs = data.paymentAllocations.filter { it.paymentId == pay.id }
             StockCard(modifier = Modifier.fillMaxWidth()) {
-                Row(modifier = Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Column {
-                        Text("${PaymentMethod.fromRaw(pay.method).label} • ${pay.invoiceNumber}", style = MaterialTheme.typography.titleSmall)
-                        Text("${PdfDocumentGenerator.formatDate(pay.paymentEpochMillis)} • Ref: ${pay.reference.ifBlank { "—" }}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("${PaymentMethod.fromRaw(pay.method).label} • ${pay.invoiceNumber}", style = MaterialTheme.typography.titleSmall)
+                            Text("${PdfDocumentGenerator.formatDate(pay.paymentEpochMillis)} • Ref: ${pay.reference.ifBlank { "—" }}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        MoneyText(MoneyMath.formatMinor(pay.amountMinor, sym), color = MaterialTheme.colorScheme.secondary)
                     }
-                    MoneyText(MoneyMath.formatMinor(pay.amountMinor, sym), color = MaterialTheme.colorScheme.secondary)
+                    if (allocs.isNotEmpty()) {
+                        val splitText = allocs.joinToString(" • ") { a ->
+                            "${a.invoiceNumber}: ${MoneyMath.formatMinor(a.allocatedMinor, sym)}"
+                        }
+                        MonoCodeText("Allocated: $splitText")
+                    }
+                    if (pay.unallocatedMinor > 0L) {
+                        Text(
+                            stringResource(R.string.payment_unallocated_credit, MoneyMath.formatMinor(pay.unallocatedMinor, sym)),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
             }
         }
@@ -536,80 +592,133 @@ private fun CustomerEditorDialog(
 private fun RecordPaymentDialog(
     customer: Customer,
     currencySymbol: String,
-    openInvoices: List<Delivery>,
+    openInvoices: List<OpenInvoiceCandidate>,
     busy: Boolean,
     onDismiss: () -> Unit,
-    onConfirm: (Delivery?, Long, PaymentMethod, String, String) -> Unit
+    onConfirm: (List<PlannedInvoiceAllocation>, Long, PaymentMethod, String, String) -> Unit
 ) {
-    var selectedDelivery by remember { mutableStateOf(openInvoices.firstOrNull()) }
-    var invExpanded by remember { mutableStateOf(false) }
+    val totalOpenDue = remember(openInvoices) { openInvoices.sumOf { it.balanceDueMinor } }
+    var autoFifoMode by remember { mutableStateOf(true) }
     var amountText by remember {
         mutableStateOf(
             MoneyMath.minorToEditableMajor(
-                selectedDelivery?.balanceDueMinor ?: customer.outstandingBalanceMinor
+                if (totalOpenDue > 0L) totalOpenDue else customer.outstandingBalanceMinor
             )
         )
+    }
+    val customInputs = remember(openInvoices) {
+        mutableStateMapOf<String, String>().apply {
+            openInvoices.forEach { put(it.invoiceId, "") }
+        }
     }
     var method by remember { mutableStateOf(PaymentMethod.CASH) }
     var methodExpanded by remember { mutableStateOf(false) }
     var reference by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
 
+    val parsedAmountMinor = MoneyMath.parseMajorToMinor(amountText) ?: 0L
+
+    val previewPlanResult = remember(autoFifoMode, parsedAmountMinor, openInvoices, customInputs.toMap()) {
+        if (parsedAmountMinor <= 0L) {
+            null
+        } else {
+            runCatching {
+                if (autoFifoMode) {
+                    PaymentAllocator.allocateOldestFirst(parsedAmountMinor, openInvoices)
+                } else {
+                    val requested = openInvoices.associate { inv ->
+                        inv.invoiceId to (MoneyMath.parseMajorToMinor(customInputs[inv.invoiceId].orEmpty()) ?: 0L)
+                    }
+                    PaymentAllocator.allocateExplicit(parsedAmountMinor, openInvoices, requested)
+                }
+            }
+        }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Record Payment: ${customer.name}") },
+        title = { Text(stringResource(R.string.payment_dialog_title, customer.name)) },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "Outstanding Balance: ${MoneyMath.formatMinor(customer.outstandingBalanceMinor, currencySymbol)}",
+                    "Outstanding Balance: ${MoneyMath.formatMinor(customer.outstandingBalanceMinor, currencySymbol)} (${openInvoices.size} open invoice(s))",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary
                 )
 
-                ExposedDropdownMenuBox(expanded = invExpanded, onExpandedChange = { invExpanded = it }) {
-                    OutlinedTextField(
-                        value = selectedDelivery?.let { "${it.invoiceNumber} (Due ${MoneyMath.formatMinor(it.balanceDueMinor, currencySymbol)})" }
-                            ?: "General Account Balance",
-                        onValueChange = {},
-                        readOnly = true,
-                        label = { Text("Allocate to Invoice") },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = invExpanded) },
-                        modifier = Modifier.menuAnchor().fillMaxWidth()
-                    )
-                    ExposedDropdownMenu(expanded = invExpanded, onDismissRequest = { invExpanded = false }) {
-                        DropdownMenuItem(
-                            text = { Text("General Account Balance") },
-                            onClick = { selectedDelivery = null; invExpanded = false }
+                OutlinedTextField(
+                    value = amountText,
+                    onValueChange = { amountText = it },
+                    label = { Text(stringResource(R.string.payment_amount_label, currencySymbol)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("payment_amount_input")
+                )
+
+                if (openInvoices.isNotEmpty()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = autoFifoMode,
+                            onClick = { autoFifoMode = true },
+                            label = { Text(stringResource(R.string.payment_mode_fifo)) }
                         )
-                        openInvoices.forEach { inv ->
-                            DropdownMenuItem(
-                                text = { Text("${inv.invoiceNumber} — Due ${MoneyMath.formatMinor(inv.balanceDueMinor, currencySymbol)}") },
-                                onClick = {
-                                    selectedDelivery = inv
-                                    amountText = MoneyMath.minorToEditableMajor(inv.balanceDueMinor)
-                                    invExpanded = false
+                        FilterChip(
+                            selected = !autoFifoMode,
+                            onClick = { autoFifoMode = false },
+                            label = { Text(stringResource(R.string.payment_mode_custom)) }
+                        )
+                    }
+
+                    if (autoFifoMode) {
+                        val plan = previewPlanResult?.getOrNull()
+                        if (plan != null && plan.allocations.isNotEmpty()) {
+                            StockCard(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)) {
+                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("Planned Allocation (${plan.allocations.size} invoice(s)):", style = MaterialTheme.typography.labelMedium)
+                                    plan.allocations.forEach { a ->
+                                        MonoCodeText("${a.invoiceNumber}: ${MoneyMath.formatMinor(a.allocatedMinor, currencySymbol)} → ${a.resultingPaymentStatus}")
+                                    }
+                                    if (plan.unallocatedCreditMinor > 0L) {
+                                        Text(
+                                            stringResource(R.string.payment_unallocated_credit, MoneyMath.formatMinor(plan.unallocatedCreditMinor, currencySymbol)),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
                                 }
+                            }
+                        }
+                    } else {
+                        openInvoices.forEach { inv ->
+                            OutlinedTextField(
+                                value = customInputs[inv.invoiceId].orEmpty(),
+                                onValueChange = { customInputs[inv.invoiceId] = it },
+                                label = {
+                                    Text("${inv.invoiceNumber} (Due ${MoneyMath.formatMinor(inv.balanceDueMinor, currencySymbol)})")
+                                },
+                                placeholder = { Text("0.00") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        val err = previewPlanResult?.exceptionOrNull()
+                        if (err != null) {
+                            Text(
+                                err.message ?: "Invalid allocation amounts.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
                             )
                         }
                     }
                 }
-
-                OutlinedTextField(
-                    value = amountText,
-                    onValueChange = { amountText = it },
-                    label = { Text("Amount Paid ($currencySymbol) — Partial Supported *") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
 
                 ExposedDropdownMenuBox(expanded = methodExpanded, onExpandedChange = { methodExpanded = it }) {
                     OutlinedTextField(
                         value = method.label,
                         onValueChange = {},
                         readOnly = true,
-                        label = { Text("Payment Method") },
+                        label = { Text(stringResource(R.string.payment_method_label)) },
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = methodExpanded) },
-                        modifier = Modifier.menuAnchor().fillMaxWidth()
+                        modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth()
                     )
                     ExposedDropdownMenu(expanded = methodExpanded, onDismissRequest = { methodExpanded = false }) {
                         PaymentMethod.entries.forEach { m ->
@@ -618,17 +727,22 @@ private fun RecordPaymentDialog(
                     }
                 }
 
-                OutlinedTextField(value = reference, onValueChange = { reference = it }, label = { Text("Reference / Receipt #") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Notes") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = reference, onValueChange = { reference = it }, label = { Text(stringResource(R.string.payment_reference_label)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text(stringResource(R.string.payment_notes_label)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
             }
         },
         confirmButton = {
-            val minor = MoneyMath.parseMajorToMinor(amountText) ?: 0L
+            val validPlan = previewPlanResult?.getOrNull()
             Button(
-                onClick = { if (minor > 0L) onConfirm(selectedDelivery, minor, method, reference, notes) },
-                enabled = !busy && minor > 0L
-            ) { Text("Post Payment") }
+                onClick = {
+                    if (parsedAmountMinor > 0L && validPlan != null) {
+                        onConfirm(validPlan.allocations, parsedAmountMinor, method, reference, notes)
+                    }
+                },
+                enabled = !busy && parsedAmountMinor > 0L && validPlan != null,
+                modifier = Modifier.testTag("post_payment_confirm_btn")
+            ) { Text(stringResource(R.string.payment_post_button)) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } }
     )
 }

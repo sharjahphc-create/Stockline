@@ -4,6 +4,8 @@ import com.example.domain.BatchCandidate
 import com.example.domain.FefoAllocationResult
 import com.example.domain.FefoAllocator
 import com.example.domain.MoneyMath
+import com.example.domain.PlannedInvoiceAllocation
+import com.example.domain.TaxCategory
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -90,6 +92,34 @@ class OperationsRepository(
                 .map { snap ->
                     snap.toObjects(Payment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.paymentEpochMillis }
+                }
+                .catch { error -> logFlowError(error, OperationType.LIST, path, uid); throw error }
+        )
+    }
+
+    fun observeInvoices(businessId: String): Flow<List<Invoice>> = flow {
+        val uid = requireUserId()
+        val path = "businesses/$businessId/invoices"
+        emitAll(
+            db.collection("businesses").document(businessId).collection("invoices")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(Invoice::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.issueEpochMillis }
+                }
+                .catch { error -> logFlowError(error, OperationType.LIST, path, uid); throw error }
+        )
+    }
+
+    fun observePaymentAllocations(businessId: String): Flow<List<PaymentAllocation>> = flow {
+        val uid = requireUserId()
+        val path = "businesses/$businessId/payment_allocations"
+        emitAll(
+            db.collection("businesses").document(businessId).collection("payment_allocations")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(PaymentAllocation::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
                 }
                 .catch { error -> logFlowError(error, OperationType.LIST, path, uid); throw error }
         )
@@ -295,6 +325,7 @@ class OperationsRepository(
         val bizId = business.id
         val bizRef = db.collection("businesses").document(bizId)
         val deliveryRef = bizRef.collection("deliveries").document()
+        val invoiceRef = bizRef.collection("invoices").document()
         val idemKey = idempotencyKey.trim().ifBlank { "del_${UUID.randomUUID().toString().replace("-", "").take(16)}" }
         val idemRef = bizRef.collection("idempotency_keys").document(idemKey)
         val customerRef = bizRef.collection("customers").document(customer.id)
@@ -337,14 +368,16 @@ class OperationsRepository(
                 val liveProductStocks = prodSnaps.mapValues { (_, snap) -> snap.getLong("currentStock") ?: 0L }.toMutableMap()
                 val liveBatchRemaining = batchSnaps.mapValues { (_, snap) -> snap.getLong("remainingQty") ?: 0L }.toMutableMap()
 
-                // 2. Run FEFO Allocation & Exact BigDecimal Line Totals
+                // 2. Run FEFO Allocation & Exact BigDecimal Line Totals (FIX 9 per-line tax snapshot)
                 val deliveryItems = mutableListOf<DeliveryLineItem>()
-                val movementsToWrite = mutableListOf<Map<String, Any>>()
+                val movementsToWrite = mutableListOf<Pair<DocumentReference, Map<String, Any>>>()
+                val lastMovementByProduct = mutableMapOf<String, String>()
                 val lineCalcs = mutableListOf<com.example.domain.LineCalculation>()
                 var totalCogsMinor = 0L
 
                 val taxEnabled = business.taxEnabled
                 val taxRateBps = business.taxRateBps.toInt()
+                val bizCustomTaxRateBps = business.customTaxRateBps.toInt()
                 val taxInclusive = business.taxInclusive
                 val nowTs = FieldValue.serverTimestamp()
 
@@ -384,6 +417,7 @@ class OperationsRepository(
                             )
                         }
                         is FefoAllocationResult.Success -> {
+                            val prodTaxCategory = line.product.parsedTaxCategory()
                             for (slice in alloc.slices) {
                                 val currentBatchQty = liveBatchRemaining[slice.batchId] ?: 0L
                                 val newBatchQty = currentBatchQty - slice.quantity
@@ -402,7 +436,9 @@ class OperationsRepository(
                                     taxEnabled = taxEnabled,
                                     taxRateBps = taxRateBps,
                                     taxInclusive = taxInclusive,
-                                    taxExempt = line.product.taxExempt
+                                    taxExempt = line.product.taxExempt,
+                                    taxCategory = prodTaxCategory,
+                                    customTaxRateBps = if (line.product.customTaxRateBps > 0L) line.product.customTaxRateBps.toInt() else bizCustomTaxRateBps
                                 )
                                 lineCalcs += calc
                                 totalCogsMinor += slice.unitCostMinor * slice.quantity
@@ -419,13 +455,17 @@ class OperationsRepository(
                                     unitCostMinor = slice.unitCostMinor,
                                     unitPriceMinor = line.unitPriceMinor,
                                     discountBps = line.discountBps.toLong(),
-                                    taxExempt = line.product.taxExempt,
+                                    taxCategory = calc.appliedTaxCategory,
+                                    taxRateBps = calc.appliedTaxRateBps.toLong(),
+                                    taxExempt = calc.appliedTaxCategory == TaxCategory.EXEMPT.name,
                                     netBeforeTaxMinor = calc.netBeforeTaxMinor,
                                     taxMinor = calc.taxMinor,
                                     lineTotalMinor = calc.lineTotalMinor
                                 )
 
-                                movementsToWrite += mapOf(
+                                val movRef = bizRef.collection("stock_movements").document()
+                                lastMovementByProduct[line.product.id] = movRef.id
+                                movementsToWrite += movRef to mapOf(
                                     "businessId" to bizId,
                                     "productId" to line.product.id,
                                     "productName" to line.product.name.take(140),
@@ -450,6 +490,7 @@ class OperationsRepository(
                 val totals = MoneyMath.aggregateLines(lineCalcs)
                 val oldBalance = custSnap.getLong("outstandingBalanceMinor") ?: customer.outstandingBalanceMinor
                 val newBalance = oldBalance + totals.totalMinor
+                val initialPayStatus = if (totals.totalMinor == 0L) "PAID" else "UNPAID"
 
                 // 3. ALL WRITES ATOMICALLY
                 tx.set(
@@ -479,24 +520,33 @@ class OperationsRepository(
                     }
                 }
 
-                // Update mutated products
+                // Append immutable stock movements
+                for ((movRef, movMap) in movementsToWrite) {
+                    tx.set(movRef, movMap)
+                }
+
+                // Update mutated products linked to the newly created stock movement (FIX 3)
                 for ((pid, ref) in productRefs) {
                     val updated = liveProductStocks[pid] ?: 0L
-                    tx.update(ref, mapOf("currentStock" to updated, "updatedAt" to nowTs))
+                    val lastMovId = lastMovementByProduct[pid] ?: continue
+                    tx.update(
+                        ref,
+                        mapOf(
+                            "currentStock" to updated,
+                            "lastMovementId" to lastMovId,
+                            "updatedAt" to nowTs
+                        )
+                    )
                 }
 
-                // Append immutable stock movements
-                for (movMap in movementsToWrite) {
-                    tx.set(bizRef.collection("stock_movements").document(), movMap)
-                }
-
-                // Create delivery note / invoice
+                // Create delivery note
                 tx.set(
                     deliveryRef,
                     mapOf(
                         "businessId" to bizId,
                         "deliveryNumber" to deliveryNo,
                         "invoiceNumber" to invoiceNo,
+                        "invoiceId" to invoiceRef.id,
                         "customerId" to customer.id,
                         "customerName" to customer.name.take(140),
                         "customerPhone" to customer.phone.take(40),
@@ -504,7 +554,7 @@ class OperationsRepository(
                         "deliveryEpochMillis" to nowMillis,
                         "dueEpochMillis" to dueMillis,
                         "status" to if (partialDelivery) "PARTIAL" else "DELIVERED",
-                        "paymentStatus" to if (totals.totalMinor == 0L) "PAID" else "UNPAID",
+                        "paymentStatus" to initialPayStatus,
                         "subtotalMinor" to totals.subtotalMinor,
                         "discountMinor" to totals.discountMinor,
                         "taxMinor" to totals.taxMinor,
@@ -522,6 +572,34 @@ class OperationsRepository(
                         "idempotencyKey" to idemKey,
                         "createdByUid" to uid,
                         "createdByName" to actorName().take(120),
+                        "createdAt" to nowTs,
+                        "updatedAt" to nowTs
+                    )
+                )
+
+                // Create separate Invoice record for multi-invoice payment allocation (FIX 6)
+                tx.set(
+                    invoiceRef,
+                    mapOf(
+                        "businessId" to bizId,
+                        "invoiceNumber" to invoiceNo,
+                        "deliveryId" to deliveryRef.id,
+                        "deliveryNumber" to deliveryNo,
+                        "customerId" to customer.id,
+                        "customerName" to customer.name.take(140),
+                        "issueEpochMillis" to nowMillis,
+                        "dueEpochMillis" to dueMillis,
+                        "status" to "OPEN",
+                        "paymentStatus" to initialPayStatus,
+                        "subtotalMinor" to totals.subtotalMinor,
+                        "discountMinor" to totals.discountMinor,
+                        "taxMinor" to totals.taxMinor,
+                        "totalMinor" to totals.totalMinor,
+                        "paidAmountMinor" to 0L,
+                        "creditedAmountMinor" to 0L,
+                        "balanceDueMinor" to totals.totalMinor,
+                        "currencyCode" to business.currencyCode.take(6),
+                        "createdByUid" to uid,
                         "createdAt" to nowTs,
                         "updatedAt" to nowTs
                     )
@@ -587,6 +665,7 @@ class OperationsRepository(
     ): Result<Unit> {
         val bizRef = db.collection("businesses").document(businessId)
         val deliveryRef = bizRef.collection("deliveries").document(delivery.id)
+        val invoiceRef = delivery.invoiceId.takeIf { it.isNotBlank() }?.let { bizRef.collection("invoices").document(it) }
         val customerRef = bizRef.collection("customers").document(delivery.customerId)
         return try {
             val uid = requireUserId()
@@ -601,12 +680,14 @@ class OperationsRepository(
             db.runTransaction { tx ->
                 val delSnap = tx.get(deliveryRef)
                 require(delSnap.getString("status") != "REVERSED") { "Already reversed." }
+                val invSnap = invoiceRef?.let { tx.get(it) }
                 val custSnap = tx.get(customerRef)
                 val prodSnaps = productRefs.mapValues { (_, ref) -> tx.get(ref) }
                 val batchSnaps = batchRefs.mapValues { (_, ref) -> tx.get(ref) }
 
                 val prodStocks = prodSnaps.mapValues { (_, s) -> s.getLong("currentStock") ?: 0L }.toMutableMap()
                 val batchRems = batchSnaps.mapValues { (_, s) -> s.getLong("remainingQty") ?: 0L }.toMutableMap()
+                val lastMovementByProduct = mutableMapOf<String, String>()
                 val nowTs = FieldValue.serverTimestamp()
 
                 for (item in delivery.items) {
@@ -615,8 +696,10 @@ class OperationsRepository(
                     if (item.batchId.isNotBlank() && batchRems.containsKey(item.batchId)) {
                         batchRems[item.batchId] = (batchRems[item.batchId] ?: 0L) + item.quantity
                     }
+                    val movRef = bizRef.collection("stock_movements").document()
+                    lastMovementByProduct[item.productId] = movRef.id
                     tx.set(
-                        bizRef.collection("stock_movements").document(),
+                        movRef,
                         mapOf(
                             "businessId" to businessId,
                             "productId" to item.productId,
@@ -638,7 +721,15 @@ class OperationsRepository(
                 }
 
                 for ((pid, ref) in productRefs) {
-                    tx.update(ref, mapOf("currentStock" to (prodStocks[pid] ?: 0L), "updatedAt" to nowTs))
+                    val lastMovId = lastMovementByProduct[pid] ?: continue
+                    tx.update(
+                        ref,
+                        mapOf(
+                            "currentStock" to (prodStocks[pid] ?: 0L),
+                            "lastMovementId" to lastMovId,
+                            "updatedAt" to nowTs
+                        )
+                    )
                 }
                 for ((bid, ref) in batchRefs) {
                     val rem = batchRems[bid] ?: 0L
@@ -660,6 +751,17 @@ class OperationsRepository(
                         "updatedAt" to nowTs
                     )
                 )
+                if (invoiceRef != null && invSnap != null && invSnap.exists()) {
+                    tx.update(
+                        invoiceRef,
+                        mapOf(
+                            "status" to "REVERSED",
+                            "balanceDueMinor" to 0L,
+                            "paymentStatus" to "CREDITED",
+                            "updatedAt" to nowTs
+                        )
+                    )
+                }
                 tx.update(
                     customerRef,
                     mapOf(
@@ -693,7 +795,7 @@ class OperationsRepository(
         }
     }
 
-    // --- Atomic Customer Payments ---
+    // --- Atomic Customer Payments (Single & Multi-Invoice Allocation — FIX 6) ---
 
     suspend fun recordAtomicPayment(
         businessId: String,
@@ -706,28 +808,90 @@ class OperationsRepository(
         idempotencyKey: String,
         actorRole: MemberRole
     ): Result<String> {
+        val planned = if (targetDelivery != null && targetDelivery.balanceDueMinor > 0L) {
+            val allocAmt = minOf(amountMinor, targetDelivery.balanceDueMinor)
+            val remAfter = (targetDelivery.balanceDueMinor - allocAmt).coerceAtLeast(0L)
+            listOf(
+                PlannedInvoiceAllocation(
+                    invoiceId = targetDelivery.invoiceId,
+                    deliveryId = targetDelivery.id,
+                    invoiceNumber = targetDelivery.invoiceNumber,
+                    allocatedMinor = allocAmt,
+                    remainingAfterMinor = remAfter,
+                    resultingPaymentStatus = if (remAfter == 0L) "PAID" else "PARTIAL"
+                )
+            )
+        } else {
+            emptyList()
+        }
+        return recordMultiInvoicePayment(
+            businessId = businessId,
+            customer = customer,
+            plannedAllocations = planned,
+            totalAmountMinor = amountMinor,
+            method = method,
+            reference = reference,
+            notes = notes,
+            idempotencyKey = idempotencyKey,
+            actorRole = actorRole
+        )
+    }
+
+    /**
+     * Atomically records a customer Payment and splits it across 0, 1, or many Invoices/Deliveries
+     * via immutable PaymentAllocation documents, updating every Invoice, Delivery, and Customer
+     * balance inside one Firestore transaction protected by an idempotency key.
+     */
+    suspend fun recordMultiInvoicePayment(
+        businessId: String,
+        customer: Customer,
+        plannedAllocations: List<PlannedInvoiceAllocation>,
+        totalAmountMinor: Long,
+        method: PaymentMethod,
+        reference: String,
+        notes: String,
+        idempotencyKey: String,
+        actorRole: MemberRole
+    ): Result<String> {
         val bizRef = db.collection("businesses").document(businessId)
         val paymentRef = bizRef.collection("payments").document()
         val customerRef = bizRef.collection("customers").document(customer.id)
-        val deliveryRef: DocumentReference? = targetDelivery?.let { bizRef.collection("deliveries").document(it.id) }
         val idemKey = idempotencyKey.trim().ifBlank { "pay_${UUID.randomUUID().toString().replace("-", "").take(16)}" }
         val idemRef = bizRef.collection("idempotency_keys").document(idemKey)
 
         return try {
             val uid = requireUserId()
-            require(amountMinor > 0L) { "Payment amount must be greater than zero." }
+            require(totalAmountMinor > 0L) { "Payment amount must be greater than zero." }
+            val positivePlans = plannedAllocations.filter { it.allocatedMinor > 0L }
+            val plannedSum = positivePlans.sumOf { it.allocatedMinor }
+            require(plannedSum <= totalAmountMinor) {
+                "Allocated invoice total ($plannedSum) exceeds payment amount ($totalAmountMinor)."
+            }
             val nowMillis = System.currentTimeMillis()
 
+            val invoiceRefs = positivePlans.mapNotNull { it.invoiceId.takeIf(String::isNotBlank) }
+                .distinct()
+                .associateWith { bizRef.collection("invoices").document(it) }
+            val deliveryRefs = positivePlans.mapNotNull { it.deliveryId.takeIf(String::isNotBlank) }
+                .distinct()
+                .associateWith { bizRef.collection("deliveries").document(it) }
+
             db.runTransaction { tx ->
+                // 1. ALL READS FIRST
                 if (tx.get(idemRef).exists()) {
                     throw IllegalStateException("Duplicate payment prevented.")
                 }
                 val custSnap = tx.get(customerRef)
-                val delSnap = deliveryRef?.let { tx.get(it) }
+                val invoiceSnaps = invoiceRefs.mapValues { (_, ref) -> tx.get(ref) }
+                val deliverySnaps = deliveryRefs.mapValues { (_, ref) -> tx.get(ref) }
 
                 val oldCustBal = custSnap.getLong("outstandingBalanceMinor") ?: customer.outstandingBalanceMinor
-                val newCustBal = (oldCustBal - amountMinor).coerceAtLeast(0L)
+                val newCustBal = (oldCustBal - totalAmountMinor).coerceAtLeast(0L)
                 val nowTs = FieldValue.serverTimestamp()
+
+                // 2. Compute live bounded allocations so concurrent updates cannot over-allocate an invoice
+                var totalAppliedMinor = 0L
+                val appliedSummaries = mutableListOf<String>()
 
                 tx.set(
                     idemRef,
@@ -740,27 +904,89 @@ class OperationsRepository(
                     )
                 )
 
-                if (deliveryRef != null && delSnap != null && delSnap.exists()) {
-                    val curPaid = delSnap.getLong("paidAmountMinor") ?: 0L
-                    val curDue = delSnap.getLong("balanceDueMinor") ?: 0L
-                    val applied = minOf(amountMinor, curDue)
-                    val newPaid = curPaid + applied
-                    val newDue = (curDue - applied).coerceAtLeast(0L)
-                    val newPayStatus = when {
-                        newDue == 0L -> "PAID"
-                        newPaid > 0L -> "PARTIAL"
-                        else -> "UNPAID"
+                for (plan in positivePlans) {
+                    val invRef = plan.invoiceId.takeIf(String::isNotBlank)?.let { invoiceRefs[it] }
+                    val invSnap = plan.invoiceId.takeIf(String::isNotBlank)?.let { invoiceSnaps[it] }
+                    val delRef = plan.deliveryId.takeIf(String::isNotBlank)?.let { deliveryRefs[it] }
+                    val delSnap = plan.deliveryId.takeIf(String::isNotBlank)?.let { deliverySnaps[it] }
+
+                    val liveDue = when {
+                        invSnap != null && invSnap.exists() -> invSnap.getLong("balanceDueMinor") ?: 0L
+                        delSnap != null && delSnap.exists() -> delSnap.getLong("balanceDueMinor") ?: 0L
+                        else -> 0L
                     }
-                    tx.update(
-                        deliveryRef,
+                    val applied = minOf(plan.allocatedMinor, liveDue)
+                    if (applied <= 0L) continue
+                    totalAppliedMinor += applied
+                    appliedSummaries += "${plan.invoiceNumber}:$applied"
+
+                    if (invRef != null && invSnap != null && invSnap.exists()) {
+                        val curPaid = invSnap.getLong("paidAmountMinor") ?: 0L
+                        val newPaid = curPaid + applied
+                        val newDue = (liveDue - applied).coerceAtLeast(0L)
+                        val newPayStatus = when {
+                            newDue == 0L -> "PAID"
+                            newPaid > 0L -> "PARTIAL"
+                            else -> "UNPAID"
+                        }
+                        tx.update(
+                            invRef,
+                            mapOf(
+                                "paidAmountMinor" to newPaid,
+                                "balanceDueMinor" to newDue,
+                                "paymentStatus" to newPayStatus,
+                                "status" to if (newDue == 0L) "PAID" else "OPEN",
+                                "updatedAt" to nowTs
+                            )
+                        )
+                    }
+
+                    if (delRef != null && delSnap != null && delSnap.exists() && delSnap.getString("status") != "REVERSED") {
+                        val curPaid = delSnap.getLong("paidAmountMinor") ?: 0L
+                        val curDelDue = delSnap.getLong("balanceDueMinor") ?: liveDue
+                        val delApplied = minOf(applied, curDelDue)
+                        val newPaid = curPaid + delApplied
+                        val newDue = (curDelDue - delApplied).coerceAtLeast(0L)
+                        val newPayStatus = when {
+                            newDue == 0L -> "PAID"
+                            newPaid > 0L -> "PARTIAL"
+                            else -> "UNPAID"
+                        }
+                        tx.update(
+                            delRef,
+                            mapOf(
+                                "paidAmountMinor" to newPaid,
+                                "balanceDueMinor" to newDue,
+                                "paymentStatus" to newPayStatus,
+                                "updatedAt" to nowTs
+                            )
+                        )
+                    }
+
+                    // Write immutable PaymentAllocation row
+                    tx.set(
+                        bizRef.collection("payment_allocations").document(),
                         mapOf(
-                            "paidAmountMinor" to newPaid,
-                            "balanceDueMinor" to newDue,
-                            "paymentStatus" to newPayStatus,
-                            "updatedAt" to nowTs
+                            "businessId" to businessId,
+                            "paymentId" to paymentRef.id,
+                            "invoiceId" to plan.invoiceId.take(128),
+                            "deliveryId" to plan.deliveryId.take(128),
+                            "invoiceNumber" to plan.invoiceNumber.take(40),
+                            "customerId" to customer.id,
+                            "allocatedAmountMinor" to applied,
+                            "actorUid" to uid,
+                            "createdAt" to nowTs
                         )
                     )
                 }
+
+                val unallocatedMinor = (totalAmountMinor - totalAppliedMinor).coerceAtLeast(0L)
+                val invoiceLabel = when {
+                    appliedSummaries.isEmpty() -> "ACCOUNT"
+                    appliedSummaries.size == 1 -> positivePlans.first().invoiceNumber
+                    else -> "MULTI (${appliedSummaries.size})"
+                }
+                val primaryDeliveryId = if (positivePlans.size == 1) positivePlans.first().deliveryId else ""
 
                 tx.update(
                     customerRef,
@@ -777,9 +1003,10 @@ class OperationsRepository(
                         "businessId" to businessId,
                         "customerId" to customer.id,
                         "customerName" to customer.name.take(140),
-                        "deliveryId" to (targetDelivery?.id ?: ""),
-                        "invoiceNumber" to (targetDelivery?.invoiceNumber ?: "ACCOUNT"),
-                        "amountMinor" to amountMinor,
+                        "deliveryId" to primaryDeliveryId.take(128),
+                        "invoiceNumber" to invoiceLabel.take(40),
+                        "amountMinor" to totalAmountMinor,
+                        "unallocatedMinor" to unallocatedMinor,
                         "method" to method.name,
                         "reference" to reference.trim().take(100),
                         "notes" to notes.trim().take(300),
@@ -802,10 +1029,10 @@ class OperationsRepository(
                         action = "PAYMENT_RECORDED",
                         entityType = "PAYMENT",
                         entityId = paymentRef.id,
-                        summary = "Recorded ${method.label} payment of $amountMinor minor units from ${customer.name} (${targetDelivery?.invoiceNumber ?: "Account"})",
+                        summary = "Recorded ${method.label} payment of $totalAmountMinor minor units from ${customer.name} ($invoiceLabel)",
                         beforeSummary = "CustomerBal=$oldCustBal",
-                        afterSummary = "CustomerBal=$newCustBal",
-                        referenceId = targetDelivery?.invoiceNumber ?: paymentRef.id
+                        afterSummary = "CustomerBal=$newCustBal, Alloc=${appliedSummaries.joinToString("; ").ifBlank { "Account" }}, Unalloc=$unallocatedMinor",
+                        referenceId = invoiceLabel
                     )
                 )
             }.await()
@@ -926,10 +1153,13 @@ class OperationsRepository(
                 val totalCostMinor = poLines.sumOf { it.lineTotalMinor }
 
                 if (receiveImmediately) {
+                    val lastMovementByProduct = mutableMapOf<String, String>()
                     for (line in poLines) {
                         val batchRef = bizRef.collection("batches").document()
+                        val movRef = bizRef.collection("stock_movements").document()
                         val newStock = (prodStocks[line.productId] ?: 0L) + line.quantity
                         prodStocks[line.productId] = newStock
+                        lastMovementByProduct[line.productId] = movRef.id
 
                         tx.set(
                             batchRef,
@@ -952,7 +1182,7 @@ class OperationsRepository(
                             )
                         )
                         tx.set(
-                            bizRef.collection("stock_movements").document(),
+                            movRef,
                             mapOf(
                                 "businessId" to bizId,
                                 "productId" to line.productId,
@@ -973,7 +1203,15 @@ class OperationsRepository(
                         )
                     }
                     for ((pid, ref) in productRefs) {
-                        tx.update(ref, mapOf("currentStock" to (prodStocks[pid] ?: 0L), "updatedAt" to nowTs))
+                        val lastMovId = lastMovementByProduct[pid] ?: continue
+                        tx.update(
+                            ref,
+                            mapOf(
+                                "currentStock" to (prodStocks[pid] ?: 0L),
+                                "lastMovementId" to lastMovId,
+                                "updatedAt" to nowTs
+                            )
+                        )
                     }
                 }
 
@@ -1160,20 +1398,9 @@ class OperationsRepository(
                 if (approveRestock) {
                     val curProdStock = prodSnap.getLong("currentStock") ?: 0L
                     val newProdStock = curProdStock + productReturn.quantity
-                    tx.update(productRef, mapOf("currentStock" to newProdStock, "updatedAt" to nowTs))
-                    if (batchRef != null && batchSnap != null && batchSnap.exists()) {
-                        val curBatchRem = batchSnap.getLong("remainingQty") ?: 0L
-                        tx.update(
-                            batchRef,
-                            mapOf(
-                                "remainingQty" to (curBatchRem + productReturn.quantity),
-                                "status" to "ACTIVE",
-                                "updatedAt" to nowTs
-                            )
-                        )
-                    }
+                    val movRef = bizRef.collection("stock_movements").document()
                     tx.set(
-                        bizRef.collection("stock_movements").document(),
+                        movRef,
                         mapOf(
                             "businessId" to bizId,
                             "productId" to productReturn.productId,
@@ -1192,6 +1419,25 @@ class OperationsRepository(
                             "createdAt" to nowTs
                         )
                     )
+                    tx.update(
+                        productRef,
+                        mapOf(
+                            "currentStock" to newProdStock,
+                            "lastMovementId" to movRef.id,
+                            "updatedAt" to nowTs
+                        )
+                    )
+                    if (batchRef != null && batchSnap != null && batchSnap.exists()) {
+                        val curBatchRem = batchSnap.getLong("remainingQty") ?: 0L
+                        tx.update(
+                            batchRef,
+                            mapOf(
+                                "remainingQty" to (curBatchRem + productReturn.quantity),
+                                "status" to "ACTIVE",
+                                "updatedAt" to nowTs
+                            )
+                        )
+                    }
                 }
 
                 // Issue immutable Credit Note

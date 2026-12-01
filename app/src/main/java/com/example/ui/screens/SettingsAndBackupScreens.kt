@@ -17,12 +17,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.filled.AddBusiness
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.Logout
+import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -36,22 +37,30 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.data.DeviceScheduleStatus
+import com.example.data.DeviceScheduledBackupWorker
+import com.example.data.ThemePreferences
 import com.example.domain.MoneyMath
 import com.example.domain.PdfDocumentGenerator
 import com.example.ui.StockLineViewModel
@@ -63,6 +72,7 @@ import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
 import com.example.ui.components.StockCard
 import com.example.ui.theme.ThemeMode
+import kotlinx.coroutines.launch
 
 @Composable
 fun BackupSubScreen(
@@ -72,7 +82,10 @@ fun BackupSubScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val business = data.activeBusiness ?: return
+    val themePrefs = remember(context) { ThemePreferences(context.applicationContext) }
+    val deviceSchedule by themePrefs.deviceBackupStatus.collectAsState(initial = DeviceScheduleStatus())
 
     var backupPassphrase by remember { mutableStateOf("") }
     var pendingSaveContent by remember { mutableStateOf<String?>(null) }
@@ -90,7 +103,7 @@ fun BackupSubScreen(
                 context.contentResolver.openOutputStream(uri)?.use { out ->
                     out.write(payload.toByteArray(Charsets.UTF_8))
                 }
-                viewModel.showMessage("Backup file saved to selected Google Drive / device folder.")
+                viewModel.showMessage("Manual backup file saved to the location chosen in the Android file picker.")
             } catch (e: Exception) {
                 viewModel.showMessage("Could not write backup file: ${e.localizedMessage}", isError = true)
             }
@@ -123,31 +136,32 @@ fun BackupSubScreen(
     ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.action_back)) }
                 Column {
-                    Text("Encrypted Backups & Restore", style = MaterialTheme.typography.headlineSmall)
-                    Text("Owner-only AES-256-GCM • SHA-256 integrity verification", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(stringResource(R.string.backups_title), style = MaterialTheme.typography.headlineSmall)
+                    Text(stringResource(R.string.backups_subtitle), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
 
+        // FIX 1: Honest manual encrypted file backup & settings-only client restore card
         item {
             StockCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Outlined.VerifiedUser, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Create Encrypted Backup", style = MaterialTheme.typography.titleMedium)
+                        Text(stringResource(R.string.backups_manual_title), style = MaterialTheme.typography.titleMedium)
                     }
                     Text(
-                        "Backups are encrypted with AES-256-GCM using a key derived from your passphrase (never stored in the file). Pick your Google Drive folder or device storage in the Android picker. Retention target: 30 daily & 12 monthly snapshots.",
+                        stringResource(R.string.backups_manual_desc),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     OutlinedTextField(
                         value = backupPassphrase,
                         onValueChange = { backupPassphrase = it },
-                        label = { Text("Backup Passphrase (min 8 characters) *") },
+                        label = { Text(stringResource(R.string.backups_passphrase_label)) },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("backup_passphrase_input")
@@ -165,7 +179,7 @@ fun BackupSubScreen(
                     ) {
                         Icon(Icons.Filled.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(if (busy) "Encrypting & Verifying..." else "Encrypt & Save to Google Drive / Device")
+                        Text(stringResource(if (busy) R.string.backups_encrypting else R.string.backups_create_btn))
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -180,7 +194,7 @@ fun BackupSubScreen(
                         ) {
                             Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("JSON Export")
+                            Text(stringResource(R.string.backups_json_export_btn), maxLines = 1)
                         }
                         FilledTonalButton(
                             onClick = { openDocumentLauncher.launch(arrayOf("application/json", "application/octet-stream", "*/*")) },
@@ -189,14 +203,81 @@ fun BackupSubScreen(
                         ) {
                             Icon(Icons.Filled.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Verified Restore")
+                            Text(stringResource(R.string.backups_restore_settings_btn), maxLines = 1)
                         }
                     }
                 }
             }
         }
 
-        item { SectionHeader(title = "Backup & Restore History (${data.backups.size})") }
+        // FIX 5: WorkManager Periodic Encrypted Backup clearly labelled "Runs on this device only"
+        item {
+            StockCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.PhoneAndroid, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.backups_device_schedule_title), style = MaterialTheme.typography.titleMedium)
+                    }
+                    StatusPill(
+                        text = "Runs on this device only",
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                    )
+                    Text(
+                        stringResource(R.string.backups_device_schedule_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    val scheduleEnabledForBiz = deviceSchedule.enabled && deviceSchedule.businessId == business.id
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            stringResource(R.string.backups_device_schedule_toggle),
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = scheduleEnabledForBiz,
+                            onCheckedChange = { enabled ->
+                                scope.launch {
+                                    themePrefs.setDeviceBackupSchedule(enabled, business.id)
+                                    if (enabled) {
+                                        DeviceScheduledBackupWorker.scheduleDaily(context.applicationContext, business.id)
+                                        viewModel.showMessage("Daily encrypted backup scheduled (runs on this device only).")
+                                    } else {
+                                        DeviceScheduledBackupWorker.cancel(context.applicationContext)
+                                        viewModel.showMessage("On-device daily backup paused.")
+                                    }
+                                }
+                            },
+                            modifier = Modifier.testTag("device_backup_schedule_switch")
+                        )
+                    }
+                    Text(
+                        "Status: ${deviceSchedule.lastStatus}" +
+                            if (deviceSchedule.lastRunEpochMillis > 0L) " • ${PdfDocumentGenerator.formatDateTime(deviceSchedule.lastRunEpochMillis)}" else "",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            DeviceScheduledBackupWorker.runOnceNow(context.applicationContext, business.id)
+                            viewModel.showMessage("Queued on-device encrypted backup (runs on this device only).")
+                        },
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth().height(46.dp).testTag("run_device_backup_now_btn")
+                    ) {
+                        Text(stringResource(R.string.backups_device_run_now))
+                    }
+                }
+            }
+        }
+
+        item { SectionHeader(title = "Backup & Audit Marker History (${data.backups.size})") }
 
         items(data.backups, key = { it.id }) { rec ->
             StockCard(modifier = Modifier.fillMaxWidth()) {
@@ -204,12 +285,15 @@ fun BackupSubScreen(
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         MonoCodeText("${rec.backupType} • ${rec.status}")
                         StatusPill(
-                            text = if (rec.encrypted) "AES-256-GCM" else "PLAIN",
+                            text = if (rec.encrypted) "AES-256-GCM" else "MARKER",
                             containerColor = MaterialTheme.colorScheme.secondaryContainer,
                             contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                         )
                     }
                     Text("${rec.recordCount} records • ${rec.sizeBytes / 1024} KB • ${rec.destination}", style = MaterialTheme.typography.bodySmall)
+                    if (rec.notes.isNotBlank()) {
+                        Text(rec.notes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     MonoCodeText("SHA-256: ${rec.sha256Checksum.take(24)}…")
                     Text(
                         "By ${rec.createdByName} • ${PdfDocumentGenerator.formatDateTime((rec.createdAt?.seconds ?: 0L) * 1000L)}",
@@ -224,14 +308,14 @@ fun BackupSubScreen(
     if (showRestoreConfirm && restoreEnvelopeJson != null) {
         AlertDialog(
             onDismissRequest = { showRestoreConfirm = false },
-            title = { Text("Verify & Restore Encrypted Backup") },
+            title = { Text(stringResource(R.string.backups_restore_dialog_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("StockLine will decrypt the file, verify its SHA-256 checksum and snapshot counts, record an automatic PRE_RESTORE safety checkpoint, and restore your business configuration settings.")
+                    Text(stringResource(R.string.backups_restore_dialog_desc))
                     OutlinedTextField(
                         value = restorePassphrase,
                         onValueChange = { restorePassphrase = it },
-                        label = { Text("Decryption Passphrase *") },
+                        label = { Text(stringResource(R.string.backups_decryption_passphrase_label)) },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
@@ -242,14 +326,14 @@ fun BackupSubScreen(
                 Button(
                     onClick = {
                         val env = restoreEnvelopeJson ?: return@Button
-                        viewModel.restoreFromEncryptedBackup(env, restorePassphrase)
+                        viewModel.restoreSettingsFromEncryptedFile(env, restorePassphrase)
                         showRestoreConfirm = false
                     },
                     enabled = !busy && restorePassphrase.length >= 8,
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) { Text("Verify & Restore") }
+                ) { Text(stringResource(R.string.backups_restore_confirm_btn)) }
             },
-            dismissButton = { TextButton(onClick = { showRestoreConfirm = false }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { showRestoreConfirm = false }) { Text(stringResource(R.string.action_cancel)) } }
         )
     }
 }
@@ -279,6 +363,7 @@ fun SettingsAndAccountSubScreen(
     var taxEnabled by remember(business.id) { mutableStateOf(business.taxEnabled) }
     var taxName by remember(business.id) { mutableStateOf(business.taxName) }
     var taxRateText by remember(business.id) { mutableStateOf((business.taxRateBps / 100.0).toString().removeSuffix(".0")) }
+    var customTaxRateText by remember(business.id) { mutableStateOf((business.customTaxRateBps / 100.0).toString().removeSuffix(".0")) }
     var taxInclusive by remember(business.id) { mutableStateOf(business.taxInclusive) }
     var invoicePrefix by remember(business.id) { mutableStateOf(business.invoicePrefix) }
     var deliveryPrefix by remember(business.id) { mutableStateOf(business.deliveryPrefix) }
@@ -297,8 +382,11 @@ fun SettingsAndAccountSubScreen(
     ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
-                Text(if (data.isOwner) "Business Settings & Account" else "Workspace & Account", style = MaterialTheme.typography.headlineSmall)
+                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.action_back)) }
+                Text(
+                    stringResource(if (data.isOwner) R.string.settings_title_owner else R.string.settings_title_user),
+                    style = MaterialTheme.typography.headlineSmall
+                )
             }
         }
 
@@ -307,11 +395,11 @@ fun SettingsAndAccountSubScreen(
             StockCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Your Workspaces", style = MaterialTheme.typography.titleMedium)
+                        Text(stringResource(R.string.settings_workspaces), style = MaterialTheme.typography.titleMedium)
                         TextButton(onClick = onOpenWorkspaceSetup) {
                             Icon(Icons.Filled.AddBusiness, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("New / Join / Demo")
+                            Text(stringResource(R.string.settings_new_join_demo))
                         }
                     }
                     data.businessLinks.forEach { link ->
@@ -330,7 +418,7 @@ fun SettingsAndAccountSubScreen(
                             if (isCurrent) {
                                 StatusPill("Active", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
                             } else if (link.active()) {
-                                OutlinedButton(onClick = { viewModel.switchBusiness(link.businessId) }) { Text("Switch") }
+                                OutlinedButton(onClick = { viewModel.switchBusiness(link.businessId) }) { Text(stringResource(R.string.action_switch)) }
                             }
                         }
                     }
@@ -342,7 +430,7 @@ fun SettingsAndAccountSubScreen(
         item {
             StockCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Appearance & Sync", style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.settings_appearance_sync), style = MaterialTheme.typography.titleMedium)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         ThemeMode.entries.forEach { mode ->
                             FilterChip(
@@ -356,7 +444,7 @@ fun SettingsAndAccountSubScreen(
                         Icon(Icons.Outlined.CloudSync, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            "Real-time cloud sync via Firebase Firestore. Atomic delivery and payment transactions require an active internet connection; offline transaction queueing is planned for a future release.",
+                            stringResource(R.string.settings_sync_note),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -370,7 +458,7 @@ fun SettingsAndAccountSubScreen(
             item {
                 StockCard(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Business Configuration (Owner Only)", style = MaterialTheme.typography.titleMedium)
+                        Text(stringResource(R.string.settings_business_config), style = MaterialTheme.typography.titleMedium)
                         OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Business Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
 
                         ExposedDropdownMenuBox(expanded = currencyExpanded, onExpandedChange = { currencyExpanded = it }) {
@@ -379,9 +467,9 @@ fun SettingsAndAccountSubScreen(
                                 value = opt?.let { "${it.code} (${it.symbol.trim()}) — ${it.name}" } ?: currencyCode,
                                 onValueChange = {},
                                 readOnly = true,
-                                label = { Text("Currency") },
+                                label = { Text(stringResource(R.string.setup_currency_label)) },
                                 trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = currencyExpanded) },
-                                modifier = Modifier.menuAnchor().fillMaxWidth()
+                                modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth()
                             )
                             ExposedDropdownMenu(expanded = currencyExpanded, onDismissRequest = { currencyExpanded = false }) {
                                 MoneyMath.supportedCurrencies.forEach { option ->
@@ -400,7 +488,7 @@ fun SettingsAndAccountSubScreen(
                         OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Phone") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("Address") }, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = taxReg, onValueChange = { taxReg = it }, label = { Text("Tax Registration / TIN / VAT #") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = taxReg, onValueChange = { taxReg = it }, label = { Text("Tax Registration / TRN / VAT #") }, singleLine = true, modifier = Modifier.fillMaxWidth())
 
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text("Enable Tax", style = MaterialTheme.typography.bodyMedium)
@@ -408,11 +496,18 @@ fun SettingsAndAccountSubScreen(
                         }
                         if (taxEnabled) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedTextField(value = taxName, onValueChange = { taxName = it }, label = { Text("Tax Name") }, singleLine = true, modifier = Modifier.weight(1f))
-                                OutlinedTextField(value = taxRateText, onValueChange = { taxRateText = it }, label = { Text("Rate %") }, singleLine = true, modifier = Modifier.weight(1f))
+                                OutlinedTextField(value = taxName, onValueChange = { taxName = it }, label = { Text(stringResource(R.string.setup_tax_name_label)) }, singleLine = true, modifier = Modifier.weight(1f))
+                                OutlinedTextField(value = taxRateText, onValueChange = { taxRateText = it }, label = { Text(stringResource(R.string.setup_tax_rate_label)) }, singleLine = true, modifier = Modifier.weight(1f))
                             }
+                            OutlinedTextField(
+                                value = customTaxRateText,
+                                onValueChange = { customTaxRateText = it },
+                                label = { Text(stringResource(R.string.setup_custom_tax_rate_label)) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text("Tax-Inclusive Prices", style = MaterialTheme.typography.bodyMedium)
+                                Text(stringResource(R.string.setup_tax_inclusive), style = MaterialTheme.typography.bodyMedium)
                                 Switch(checked = taxInclusive, onCheckedChange = { taxInclusive = it })
                             }
                         }
@@ -427,28 +522,47 @@ fun SettingsAndAccountSubScreen(
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(value = dateFormat, onValueChange = { dateFormat = it }, label = { Text("Date Format") }, singleLine = true, modifier = Modifier.weight(1f))
-                            OutlinedTextField(value = timeZone, onValueChange = { timeZone = it }, label = { Text("Timezone") }, singleLine = true, modifier = Modifier.weight(1f))
+                            OutlinedTextField(value = timeZone, onValueChange = { timeZone = it }, label = { Text(stringResource(R.string.setup_timezone_label)) }, singleLine = true, modifier = Modifier.weight(1f))
                         }
                         OutlinedTextField(value = invoiceFooter, onValueChange = { invoiceFooter = it }, label = { Text("Invoice Footer") }, modifier = Modifier.fillMaxWidth())
 
                         Button(
                             onClick = {
                                 val bps = (MoneyMath.parsePercentToBps(taxRateText) ?: business.taxRateBps.toInt()).toLong()
+                                val customBps = (MoneyMath.parsePercentToBps(customTaxRateText) ?: business.customTaxRateBps.toInt()).toLong()
                                 viewModel.saveBusinessSettings(
-                                    name, country, currencyCode, address, phone, email, taxReg,
-                                    taxEnabled, taxName, bps, taxInclusive, invoicePrefix, deliveryPrefix,
-                                    creditNotePrefix, poPrefix, dateFormat, timeZone, business.language, defaultUnit, invoiceFooter
+                                    name = name,
+                                    country = country,
+                                    currencyCode = currencyCode,
+                                    address = address,
+                                    phone = phone,
+                                    email = email,
+                                    taxRegistrationNumber = taxReg,
+                                    taxEnabled = taxEnabled,
+                                    taxName = taxName,
+                                    taxRateBps = bps,
+                                    customTaxRateBps = customBps,
+                                    taxInclusive = taxInclusive,
+                                    invoicePrefix = invoicePrefix,
+                                    deliveryPrefix = deliveryPrefix,
+                                    creditNotePrefix = creditNotePrefix,
+                                    poPrefix = poPrefix,
+                                    dateFormat = dateFormat,
+                                    timeZone = timeZone,
+                                    language = business.language,
+                                    defaultUnit = defaultUnit,
+                                    invoiceFooter = invoiceFooter
                                 )
                             },
                             enabled = !busy && name.trim().length >= 2,
                             modifier = Modifier.fillMaxWidth().height(48.dp).testTag("save_business_settings_btn")
-                        ) { Text("Save Business Settings") }
+                        ) { Text(stringResource(R.string.settings_save_btn)) }
 
                         OutlinedButton(
                             onClick = { showCloseDialog = true },
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                             modifier = Modifier.fillMaxWidth().height(46.dp)
-                        ) { Text("Close Business Workspace") }
+                        ) { Text(stringResource(R.string.settings_close_btn)) }
                     }
                 }
             }
@@ -460,9 +574,9 @@ fun SettingsAndAccountSubScreen(
                 onClick = onSignOut,
                 modifier = Modifier.fillMaxWidth().height(48.dp).testTag("sign_out_button")
             ) {
-                Icon(Icons.Outlined.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Sign Out (${data.userProfile?.email ?: "Account"})")
+                Text("${stringResource(R.string.action_sign_out)} (${data.userProfile?.email ?: "Account"})")
             }
         }
     }

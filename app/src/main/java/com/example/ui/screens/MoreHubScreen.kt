@@ -41,6 +41,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -56,8 +57,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.Customer
 import com.example.data.Delivery
 import com.example.data.Product
@@ -67,6 +70,7 @@ import com.example.data.ReturnReasonType
 import com.example.data.Supplier
 import com.example.domain.MoneyMath
 import com.example.domain.PdfDocumentGenerator
+import com.example.domain.SpreadsheetExporter
 import com.example.ui.StockLineViewModel
 import com.example.ui.WorkspaceData
 import com.example.ui.components.EmptyStateCard
@@ -102,7 +106,7 @@ fun MoreHubScreen(
 
     when (activeSection) {
         MoreSection.REPORTS -> if (data.isAdminOrOwner) {
-            FinanceReportsSubScreen(data, onBack = { activeSection = MoreSection.HUB })
+            FinanceReportsSubScreen(data, viewModel, onBack = { activeSection = MoreSection.HUB })
         } else {
             activeSection = MoreSection.HUB
         }
@@ -150,7 +154,10 @@ fun MoreHubScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column {
-                            Text(if (data.isAdminOrOwner) "Operations & Governance" else "Account & Returns", style = MaterialTheme.typography.headlineSmall)
+                            Text(
+                                stringResource(if (data.isAdminOrOwner) R.string.more_title_admin else R.string.more_title_user),
+                                style = MaterialTheme.typography.headlineSmall
+                            )
                             Text(business.name, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         RoleBadge(data.currentRole)
@@ -160,7 +167,7 @@ fun MoreHubScreen(
                 item {
                     MoreMenuCard(
                         icon = Icons.AutoMirrored.Filled.AssignmentReturn,
-                        title = "Returns & Credit Notes",
+                        title = stringResource(R.string.more_returns_title),
                         subtitle = "${data.returns.count { it.restockStatus == "PENDING_APPROVAL" }} pending approval • ${data.creditNotes.size} credit notes",
                         testTag = "more_returns_card",
                         onClick = { activeSection = MoreSection.RETURNS }
@@ -171,8 +178,8 @@ fun MoreHubScreen(
                     item {
                         MoreMenuCard(
                             icon = Icons.Outlined.Assessment,
-                            title = "Financial Reports & CSV Export",
-                            subtitle = "Revenue, COGS, Gross Profit, Tax Summary & Receivables Aging",
+                            title = stringResource(R.string.more_reports_title),
+                            subtitle = stringResource(R.string.more_reports_subtitle),
                             testTag = "more_reports_card",
                             onClick = { activeSection = MoreSection.REPORTS }
                         )
@@ -180,7 +187,7 @@ fun MoreHubScreen(
                     item {
                         MoreMenuCard(
                             icon = Icons.Outlined.Factory,
-                            title = "Suppliers & Purchase Orders",
+                            title = stringResource(R.string.more_suppliers_title),
                             subtitle = "${data.suppliers.size} suppliers • ${data.purchaseOrders.size} POs • Auto batch receiving",
                             testTag = "more_suppliers_card",
                             onClick = { activeSection = MoreSection.SUPPLIERS }
@@ -189,7 +196,7 @@ fun MoreHubScreen(
                     item {
                         MoreMenuCard(
                             icon = Icons.Outlined.Groups,
-                            title = "Employees, Roles & Ownership",
+                            title = stringResource(R.string.more_employees_title),
                             subtitle = "${data.members.count { it.active() }} active staff • Invite codes & RBAC control",
                             testTag = "more_employees_card",
                             onClick = { activeSection = MoreSection.EMPLOYEES }
@@ -198,7 +205,7 @@ fun MoreHubScreen(
                     item {
                         MoreMenuCard(
                             icon = Icons.Outlined.History,
-                            title = "Immutable Audit Trail",
+                            title = stringResource(R.string.more_audit_title),
                             subtitle = "${data.auditLogs.size} logged governance & inventory events",
                             testTag = "more_audit_card",
                             onClick = { activeSection = MoreSection.AUDIT }
@@ -210,8 +217,8 @@ fun MoreHubScreen(
                     item {
                         MoreMenuCard(
                             icon = Icons.Outlined.Backup,
-                            title = "Encrypted Backups & Restore",
-                            subtitle = "Owner-only AES-256-GCM backups • Google Drive SAF export & verified restore",
+                            title = stringResource(R.string.more_backups_title),
+                            subtitle = stringResource(R.string.more_backups_subtitle),
                             testTag = "more_backups_card",
                             onClick = { activeSection = MoreSection.BACKUPS }
                         )
@@ -221,7 +228,7 @@ fun MoreHubScreen(
                 item {
                     MoreMenuCard(
                         icon = Icons.Outlined.Settings,
-                        title = if (data.isOwner) "Business Settings & Account" else "Workspace, Theme & Account",
+                        title = stringResource(if (data.isOwner) R.string.more_settings_owner_title else R.string.more_settings_user_title),
                         subtitle = if (data.isOwner) "Currency (${business.currencyCode}), tax rules, prefixes, workspaces & theme" else "Switch workspace, theme preference & sign out",
                         testTag = "more_settings_card",
                         onClick = { activeSection = MoreSection.SETTINGS }
@@ -253,7 +260,11 @@ private fun MoreMenuCard(
 }
 
 @Composable
-private fun FinanceReportsSubScreen(data: WorkspaceData, onBack: () -> Unit) {
+private fun FinanceReportsSubScreen(
+    data: WorkspaceData,
+    viewModel: StockLineViewModel,
+    onBack: () -> Unit
+) {
     val context = LocalContext.current
     val business = data.activeBusiness ?: return
     val sym = business.currencySymbol
@@ -344,22 +355,120 @@ private fun FinanceReportsSubScreen(data: WorkspaceData, onBack: () -> Unit) {
         }
 
         item {
-            Button(
-                onClick = {
-                    val header = "Date,Invoice,Delivery,Customer,Status,PaymentStatus,Subtotal,Tax,Total,COGS,BalanceDue\n"
-                    val body = activeDeliveries.joinToString("\n") { d ->
-                        val date = PdfDocumentGenerator.formatDate(d.deliveryEpochMillis)
-                        val safeCust = d.customerName.replace(",", " ")
-                        "$date,${d.invoiceNumber},${d.deliveryNumber},$safeCust,${d.status},${d.paymentStatus},${MoneyMath.minorToEditableMajor(d.subtotalMinor)},${MoneyMath.minorToEditableMajor(d.taxMinor)},${MoneyMath.minorToEditableMajor(d.totalMinor)},${MoneyMath.minorToEditableMajor(d.cogsMinor)},${MoneyMath.minorToEditableMajor(d.balanceDueMinor)}"
+            val xlsxMime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            StockCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(stringResource(R.string.exports_section_title), style = MaterialTheme.typography.titleMedium)
+
+                    ExportDatasetRow(
+                        label = "${stringResource(R.string.exports_products)} (${data.products.size})",
+                        onCsv = {
+                            val (h, r) = SpreadsheetExporter.productsTable(data.products)
+                            val file = PdfDocumentGenerator.writeCsvExport(context, "StockLine_Products.csv", SpreadsheetExporter.toCsv(h, r))
+                            PdfDocumentGenerator.shareFile(context, file, "text/csv", "Export Products CSV")
+                        },
+                        onXlsx = {
+                            val (h, r) = SpreadsheetExporter.productsTable(data.products)
+                            val file = PdfDocumentGenerator.writeBytesExport(context, "StockLine_Products.xlsx", SpreadsheetExporter.toXlsxBytes("Products", h, r))
+                            PdfDocumentGenerator.shareFile(context, file, xlsxMime, "Export Products Excel")
+                        }
+                    )
+
+                    ExportDatasetRow(
+                        label = "${stringResource(R.string.exports_customers)} (${data.customers.size})",
+                        onCsv = {
+                            val (h, r) = SpreadsheetExporter.customersTable(data.customers)
+                            val file = PdfDocumentGenerator.writeCsvExport(context, "StockLine_Customers.csv", SpreadsheetExporter.toCsv(h, r))
+                            PdfDocumentGenerator.shareFile(context, file, "text/csv", "Export Customers CSV")
+                        },
+                        onXlsx = {
+                            val (h, r) = SpreadsheetExporter.customersTable(data.customers)
+                            val file = PdfDocumentGenerator.writeBytesExport(context, "StockLine_Customers.xlsx", SpreadsheetExporter.toXlsxBytes("Customers", h, r))
+                            PdfDocumentGenerator.shareFile(context, file, xlsxMime, "Export Customers Excel")
+                        }
+                    )
+
+                    ExportDatasetRow(
+                        label = "${stringResource(R.string.exports_deliveries)} (${activeDeliveries.size})",
+                        onCsv = {
+                            val (h, r) = SpreadsheetExporter.deliveriesTable(activeDeliveries)
+                            val file = PdfDocumentGenerator.writeCsvExport(context, "StockLine_Deliveries.csv", SpreadsheetExporter.toCsv(h, r))
+                            PdfDocumentGenerator.shareFile(context, file, "text/csv", "Export Deliveries CSV")
+                        },
+                        onXlsx = {
+                            val (h, r) = SpreadsheetExporter.deliveriesTable(activeDeliveries)
+                            val file = PdfDocumentGenerator.writeBytesExport(context, "StockLine_Deliveries.xlsx", SpreadsheetExporter.toXlsxBytes("Deliveries", h, r))
+                            PdfDocumentGenerator.shareFile(context, file, xlsxMime, "Export Deliveries Excel")
+                        }
+                    )
+
+                    ExportDatasetRow(
+                        label = "${stringResource(R.string.exports_payments)} (${data.payments.size})",
+                        onCsv = {
+                            val (h, r) = SpreadsheetExporter.paymentsTable(data.payments)
+                            val file = PdfDocumentGenerator.writeCsvExport(context, "StockLine_Payments.csv", SpreadsheetExporter.toCsv(h, r))
+                            PdfDocumentGenerator.shareFile(context, file, "text/csv", "Export Payments CSV")
+                        },
+                        onXlsx = {
+                            val (h, r) = SpreadsheetExporter.paymentsTable(data.payments)
+                            val file = PdfDocumentGenerator.writeBytesExport(context, "StockLine_Payments.xlsx", SpreadsheetExporter.toXlsxBytes("Payments", h, r))
+                            PdfDocumentGenerator.shareFile(context, file, xlsxMime, "Export Payments Excel")
+                        }
+                    )
+
+                    ExportDatasetRow(
+                        label = "${stringResource(R.string.exports_movements)} (${data.stockMovements.size})",
+                        onCsv = {
+                            val (h, r) = SpreadsheetExporter.stockMovementsTable(data.stockMovements)
+                            val file = PdfDocumentGenerator.writeCsvExport(context, "StockLine_StockMovements.csv", SpreadsheetExporter.toCsv(h, r))
+                            PdfDocumentGenerator.shareFile(context, file, "text/csv", "Export Stock Movements CSV")
+                        },
+                        onXlsx = {
+                            val (h, r) = SpreadsheetExporter.stockMovementsTable(data.stockMovements)
+                            val file = PdfDocumentGenerator.writeBytesExport(context, "StockLine_StockMovements.xlsx", SpreadsheetExporter.toXlsxBytes("StockMovements", h, r))
+                            PdfDocumentGenerator.shareFile(context, file, xlsxMime, "Export Stock Movements Excel")
+                        }
+                    )
+
+                    if (data.isOwner) {
+                        Button(
+                            onClick = {
+                                val json = viewModel.buildPlainJsonSnapshot()
+                                val safeName = business.name.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+                                val file = PdfDocumentGenerator.writeCsvExport(context, "StockLine_${safeName}_FullExport.json", json)
+                                PdfDocumentGenerator.shareFile(context, file, "application/json", "Export Full Business JSON")
+                            },
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("export_owner_json_btn")
+                        ) {
+                            Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(stringResource(R.string.exports_owner_json))
+                        }
                     }
-                    val file = PdfDocumentGenerator.writeCsvExport(context, "StockLine_Sales_Report.csv", header + body)
-                    PdfDocumentGenerator.shareFile(context, file, "text/csv", "Export Sales Report CSV")
-                },
-                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("export_sales_csv_btn")
-            ) {
-                Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Export Sales & Profit CSV")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExportDatasetRow(
+    label: String,
+    onCsv: () -> Unit,
+    onXlsx: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            OutlinedButton(onClick = onCsv, modifier = Modifier.height(40.dp)) {
+                Text("CSV", style = MaterialTheme.typography.labelMedium)
+            }
+            FilledTonalButton(onClick = onXlsx, modifier = Modifier.height(40.dp)) {
+                Text("XLSX", style = MaterialTheme.typography.labelMedium)
             }
         }
     }
@@ -561,7 +670,7 @@ private fun CreatePurchaseOrderDialog(
                         readOnly = true,
                         label = { Text("Product *") },
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-                        modifier = Modifier.menuAnchor().fillMaxWidth()
+                        modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth()
                     )
                     ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                         products.forEach { p ->
@@ -774,7 +883,7 @@ private fun LogReturnDialog(
                         readOnly = true,
                         label = { Text("Shop / Customer") },
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = custExpanded) },
-                        modifier = Modifier.menuAnchor().fillMaxWidth()
+                        modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth()
                     )
                     ExposedDropdownMenu(expanded = custExpanded, onDismissRequest = { custExpanded = false }) {
                         customers.forEach { c -> DropdownMenuItem(text = { Text(c.name) }, onClick = { selectedCustomer = c; custExpanded = false }) }
@@ -787,7 +896,7 @@ private fun LogReturnDialog(
                         readOnly = true,
                         label = { Text("Product") },
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = prodExpanded) },
-                        modifier = Modifier.menuAnchor().fillMaxWidth()
+                        modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth()
                     )
                     ExposedDropdownMenu(expanded = prodExpanded, onDismissRequest = { prodExpanded = false }) {
                         products.forEach { p ->
@@ -806,7 +915,7 @@ private fun LogReturnDialog(
                         readOnly = true,
                         label = { Text("Return Reason") },
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = reasonExpanded) },
-                        modifier = Modifier.menuAnchor().fillMaxWidth()
+                        modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth()
                     )
                     ExposedDropdownMenu(expanded = reasonExpanded, onDismissRequest = { reasonExpanded = false }) {
                         ReturnReasonType.entries.forEach { r ->

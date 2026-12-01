@@ -38,7 +38,8 @@ function makeBusinessPayload(ownerUid, name = "Metro Fresh Distributors") {
     taxRegistrationNumber: "TIN-123-456-789",
     taxEnabled: true,
     taxName: "VAT",
-    taxRateBps: 1200,
+    taxRateBps: 500,
+    customTaxRateBps: 0,
     taxInclusive: false,
     invoicePrefix: "INV",
     deliveryPrefix: "DN",
@@ -49,7 +50,7 @@ function makeBusinessPayload(ownerUid, name = "Metro Fresh Distributors") {
     nextCreditNoteSeq: 1,
     nextPoSeq: 1,
     dateFormat: "yyyy-MM-dd",
-    timeZone: "Asia/Manila",
+    timeZone: "Asia/Dubai",
     language: "en",
     defaultUnit: "case",
     invoiceFooter: "Thank you for your business.",
@@ -89,7 +90,9 @@ function makeProductPayload(businessId, createdByUid = OWNER_UID, currentStock =
     sellingPriceMinor: 24000,
     minStockLevel: 20,
     currentStock,
+    lastMovementId: "",
     taxCategory: "STANDARD",
+    customTaxRateBps: 0,
     taxExempt: false,
     imageUrl: "",
     archived: false,
@@ -423,3 +426,253 @@ test("Append-only audit logs and stock movements cannot be updated or deleted; g
   futureProduct.createdAt = new Date(Date.now() + 60000);
   await assertFails(ownerDb.collection("businesses").doc(BIZ_A).collection("products").doc("prod_future").set(futureProduct));
 });
+
+test("FIX 3: USER and ADMIN cannot edit Product.currentStock directly; atomic delivery with matching stock_movement succeeds", async () => {
+  await seedTenantFixtures();
+  const userDb = testEnv.authenticatedContext(USER_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  const now = pastDate();
+
+  // Direct currentStock edits without a newly created matching stock_movements doc MUST FAIL
+  await assertFails(
+    userDb.collection("businesses").doc(BIZ_A).collection("products").doc("prod_1").update({
+      currentStock: 999,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    userDb.collection("businesses").doc(BIZ_A).collection("products").doc("prod_1").update({
+      currentStock: 40,
+      lastMovementId: "nonexistent_mov",
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    adminDb.collection("businesses").doc(BIZ_A).collection("products").doc("prod_1").update({
+      currentStock: 999,
+      updatedAt: now,
+    })
+  );
+
+  // USER trying to INCREASE stock even with a fake movement MUST FAIL
+  const badUserBatch = userDb.batch();
+  badUserBatch.set(userDb.collection("businesses").doc(BIZ_A).collection("stock_movements").doc("mov_bad_inc"), {
+    businessId: BIZ_A,
+    productId: "prod_1",
+    productName: "Spring Water 24x500ml",
+    batchId: "batch_1",
+    batchNumber: "B-2026-01",
+    movementType: "DELIVERY",
+    quantityDelta: -5,
+    balanceAfter: 55,
+    unitCostMinor: 18500,
+    referenceType: "DELIVERY",
+    referenceId: "del_bad",
+    reason: "Tampered increase",
+    actorUid: USER_UID,
+    actorName: "Staff user_003",
+    createdAt: now,
+  });
+  badUserBatch.update(userDb.collection("businesses").doc(BIZ_A).collection("products").doc("prod_1"), {
+    currentStock: 55,
+    lastMovementId: "mov_bad_inc",
+    updatedAt: now,
+  });
+  await assertFails(badUserBatch.commit());
+
+  // Valid atomic delivery batch by USER (delivery + invoice + DELIVERY stock_movement + product currentStock/lastMovementId) MUST SUCCEED
+  const delBatch = userDb.batch();
+  delBatch.set(userDb.collection("businesses").doc(BIZ_A).collection("deliveries").doc("del_atomic_1"), {
+    businessId: BIZ_A,
+    deliveryNumber: "DN-0002",
+    invoiceNumber: "INV-0002",
+    invoiceId: "inv_atomic_1",
+    customerId: "cust_1",
+    customerName: "Sunrise Mart",
+    customerPhone: "+971501112222",
+    customerAddress: "Dubai",
+    deliveryEpochMillis: Date.now(),
+    dueEpochMillis: Date.now() + 86400000 * 15,
+    status: "DELIVERED",
+    paymentStatus: "UNPAID",
+    subtotalMinor: 48000,
+    discountMinor: 0,
+    taxMinor: 2400,
+    totalMinor: 50400,
+    cogsMinor: 37000,
+    paidAmountMinor: 0,
+    creditedAmountMinor: 0,
+    balanceDueMinor: 50400,
+    taxName: "VAT",
+    taxRateBps: 500,
+    taxInclusive: false,
+    currencyCode: "AED",
+    notes: "Atomic delivery test",
+    items: [{ productId: "prod_1", quantity: 2, unitPriceMinor: 24000, taxCategory: "STANDARD", taxRateBps: 500 }],
+    idempotencyKey: "idem_atomic_1",
+    createdByUid: USER_UID,
+    createdByName: "Staff user_003",
+    createdAt: now,
+    updatedAt: now,
+  });
+  delBatch.set(userDb.collection("businesses").doc(BIZ_A).collection("invoices").doc("inv_atomic_1"), {
+    businessId: BIZ_A,
+    invoiceNumber: "INV-0002",
+    deliveryId: "del_atomic_1",
+    deliveryNumber: "DN-0002",
+    customerId: "cust_1",
+    customerName: "Sunrise Mart",
+    issueEpochMillis: Date.now(),
+    dueEpochMillis: Date.now() + 86400000 * 15,
+    status: "OPEN",
+    paymentStatus: "UNPAID",
+    subtotalMinor: 48000,
+    discountMinor: 0,
+    taxMinor: 2400,
+    totalMinor: 50400,
+    paidAmountMinor: 0,
+    creditedAmountMinor: 0,
+    balanceDueMinor: 50400,
+    currencyCode: "AED",
+    createdByUid: USER_UID,
+    createdAt: now,
+    updatedAt: now,
+  });
+  delBatch.set(userDb.collection("businesses").doc(BIZ_A).collection("stock_movements").doc("mov_atomic_1"), {
+    businessId: BIZ_A,
+    productId: "prod_1",
+    productName: "Spring Water 24x500ml",
+    batchId: "batch_1",
+    batchNumber: "B-2026-01",
+    movementType: "DELIVERY",
+    quantityDelta: -2,
+    balanceAfter: 48,
+    unitCostMinor: 18500,
+    referenceType: "DELIVERY",
+    referenceId: "del_atomic_1",
+    reason: "Delivery DN-0002",
+    actorUid: USER_UID,
+    actorName: "Staff user_003",
+    createdAt: now,
+  });
+  delBatch.update(userDb.collection("businesses").doc(BIZ_A).collection("products").doc("prod_1"), {
+    currentStock: 48,
+    lastMovementId: "mov_atomic_1",
+    updatedAt: now,
+  });
+  await assertSucceeds(delBatch.commit());
+
+  // Replaying the already-existing movement ID MUST FAIL
+  await assertFails(
+    userDb.collection("businesses").doc(BIZ_A).collection("products").doc("prod_1").update({
+      currentStock: 46,
+      lastMovementId: "mov_atomic_1",
+      updatedAt: now,
+    })
+  );
+});
+
+test("FIX 6: Multi-invoice payment creates immutable payment_allocations and updates multiple invoices", async () => {
+  await seedTenantFixtures();
+  const userDb = testEnv.authenticatedContext(USER_UID).firestore();
+  const now = pastDate();
+
+  // Seed two open invoices
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const baseInv = {
+      businessId: BIZ_A,
+      deliveryId: "del_1",
+      deliveryNumber: "DN-0001",
+      customerId: "cust_1",
+      customerName: "Sunrise Mart",
+      issueEpochMillis: Date.now(),
+      dueEpochMillis: Date.now() + 86400000 * 15,
+      status: "OPEN",
+      paymentStatus: "UNPAID",
+      subtotalMinor: 10000,
+      discountMinor: 0,
+      taxMinor: 500,
+      totalMinor: 10500,
+      paidAmountMinor: 0,
+      creditedAmountMinor: 0,
+      balanceDueMinor: 10500,
+      currencyCode: "AED",
+      createdByUid: USER_UID,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await db.collection("businesses").doc(BIZ_A).collection("invoices").doc("inv_1").set({ ...baseInv, invoiceNumber: "INV-0001" });
+    await db.collection("businesses").doc(BIZ_A).collection("invoices").doc("inv_2").set({ ...baseInv, invoiceNumber: "INV-0002", deliveryId: "del_2", deliveryNumber: "DN-0002" });
+  });
+
+  // One payment of 15000 split across INV-0001 (10500 -> PAID) and INV-0002 (4500 -> PARTIAL)
+  const payBatch = userDb.batch();
+  payBatch.set(userDb.collection("businesses").doc(BIZ_A).collection("payments").doc("pay_multi_1"), {
+    businessId: BIZ_A,
+    customerId: "cust_1",
+    customerName: "Sunrise Mart",
+    deliveryId: "",
+    invoiceNumber: "MULTI (2)",
+    amountMinor: 15000,
+    unallocatedMinor: 0,
+    method: "BANK_TRANSFER",
+    reference: "TRF-9988",
+    notes: "Split across 2 invoices",
+    paymentEpochMillis: Date.now(),
+    status: "POSTED",
+    idempotencyKey: "idem_pay_multi_1",
+    recordedByUid: USER_UID,
+    recordedByName: "Staff user_003",
+    createdAt: now,
+    updatedAt: now,
+  });
+  payBatch.set(userDb.collection("businesses").doc(BIZ_A).collection("payment_allocations").doc("alloc_1"), {
+    businessId: BIZ_A,
+    paymentId: "pay_multi_1",
+    invoiceId: "inv_1",
+    deliveryId: "del_1",
+    invoiceNumber: "INV-0001",
+    customerId: "cust_1",
+    allocatedAmountMinor: 10500,
+    actorUid: USER_UID,
+    createdAt: now,
+  });
+  payBatch.set(userDb.collection("businesses").doc(BIZ_A).collection("payment_allocations").doc("alloc_2"), {
+    businessId: BIZ_A,
+    paymentId: "pay_multi_1",
+    invoiceId: "inv_2",
+    deliveryId: "del_2",
+    invoiceNumber: "INV-0002",
+    customerId: "cust_1",
+    allocatedAmountMinor: 4500,
+    actorUid: USER_UID,
+    createdAt: now,
+  });
+  payBatch.update(userDb.collection("businesses").doc(BIZ_A).collection("invoices").doc("inv_1"), {
+    paidAmountMinor: 10500,
+    balanceDueMinor: 0,
+    paymentStatus: "PAID",
+    status: "PAID",
+    updatedAt: now,
+  });
+  payBatch.update(userDb.collection("businesses").doc(BIZ_A).collection("invoices").doc("inv_2"), {
+    paidAmountMinor: 4500,
+    balanceDueMinor: 6000,
+    paymentStatus: "PARTIAL",
+    status: "OPEN",
+    updatedAt: now,
+  });
+  await assertSucceeds(payBatch.commit());
+
+  // Payment allocations are append-only immutable
+  await assertFails(
+    userDb.collection("businesses").doc(BIZ_A).collection("payment_allocations").doc("alloc_1").update({
+      allocatedAmountMinor: 1,
+    })
+  );
+  await assertFails(
+    userDb.collection("businesses").doc(BIZ_A).collection("payment_allocations").doc("alloc_1").delete()
+  );
+});
+

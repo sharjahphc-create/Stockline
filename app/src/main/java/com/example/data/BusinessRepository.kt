@@ -167,7 +167,9 @@ class BusinessRepository(
         taxEnabled: Boolean,
         taxName: String,
         taxRateBps: Long,
+        customTaxRateBps: Long = 0L,
         taxInclusive: Boolean,
+        timeZone: String = "",
         address: String,
         phone: String,
         demoWorkspace: Boolean = false
@@ -177,8 +179,15 @@ class BusinessRepository(
         return try {
             val uid = requireUserId()
             val trimmedName = name.trim().take(120)
+            val trimmedCountry = country.trim().take(80)
+            val cleanCurrency = currencyCode.trim().uppercase().take(6)
             require(trimmedName.length >= 2) { "Business name must be at least 2 characters." }
-            val sym = MoneyMath.symbolFor(currencyCode)
+            require(trimmedCountry.isNotEmpty()) { "Country is required." }
+            require(cleanCurrency.isNotEmpty()) { "Currency is required." }
+            val sym = MoneyMath.symbolFor(cleanCurrency)
+            val resolvedTz = timeZone.trim()
+                .ifBlank { MoneyMath.optionForCountry(trimmedCountry)?.defaultTimeZone ?: "UTC" }
+                .take(64)
             val nowTs = FieldValue.serverTimestamp()
 
             val businessRef = db.collection("businesses").document(businessId)
@@ -190,16 +199,17 @@ class BusinessRepository(
                 "name" to trimmedName,
                 "ownerUid" to uid,
                 "ownerEmail" to currentActorEmail().take(200),
-                "country" to country.trim().ifBlank { "Philippines" }.take(80),
-                "currencyCode" to currencyCode.trim().uppercase().take(6),
+                "country" to trimmedCountry,
+                "currencyCode" to cleanCurrency,
                 "currencySymbol" to sym.take(8),
                 "address" to address.trim().take(300),
                 "phone" to phone.trim().take(40),
                 "email" to currentActorEmail().take(200),
                 "taxRegistrationNumber" to "",
                 "taxEnabled" to taxEnabled,
-                "taxName" to taxName.trim().ifBlank { "VAT" }.take(40),
+                "taxName" to taxName.trim().ifBlank { "Tax" }.take(40),
                 "taxRateBps" to taxRateBps.coerceIn(0L, 10000L),
+                "customTaxRateBps" to customTaxRateBps.coerceIn(0L, 10000L),
                 "taxInclusive" to taxInclusive,
                 "invoicePrefix" to "INV",
                 "deliveryPrefix" to "DN",
@@ -210,7 +220,7 @@ class BusinessRepository(
                 "nextCreditNoteSeq" to 1L,
                 "nextPoSeq" to 1L,
                 "dateFormat" to "yyyy-MM-dd",
-                "timeZone" to "Asia/Manila",
+                "timeZone" to resolvedTz,
                 "language" to "en",
                 "defaultUnit" to "case",
                 "invoiceFooter" to "Thank you for your business.",
@@ -351,7 +361,7 @@ class BusinessRepository(
                 "businessId" to bizId,
                 "businessName" to invite.businessName,
                 "role" to invite.role,
-                "currencyCode" to "PHP",
+                "currencyCode" to "N/A",
                 "status" to MemberStatus.ACTIVE.name,
                 "demoWorkspace" to false,
                 "createdAt" to nowTs,
@@ -431,8 +441,9 @@ class BusinessRepository(
     }
 
     /**
-     * Atomic Primary Ownership Transfer: promotes an active ADMIN to OWNER and demotes current OWNER to ADMIN.
-     * Enforces exactly one primary Owner per business in Firestore rules via getAfter().
+     * Transactional Primary Ownership Transfer: re-reads the business and both members inside a
+     * Firestore transaction, verifies caller is active OWNER and target is active ADMIN, then
+     * updates business.ownerUid, both member roles, and writes an immutable audit log atomically.
      */
     suspend fun transferOwnership(
         businessId: String,
@@ -441,46 +452,76 @@ class BusinessRepository(
         val path = "businesses/$businessId"
         return try {
             val currentOwnerUid = requireUserId()
-            require(targetAdmin.parsedRole() == MemberRole.ADMIN && targetAdmin.active()) {
-                "Ownership can only be transferred to an active Admin."
+            require(targetAdmin.userId != currentOwnerUid) {
+                "Cannot transfer ownership to yourself."
             }
-            val nowTs = FieldValue.serverTimestamp()
             val bizRef = db.collection("businesses").document(businessId)
             val targetRef = bizRef.collection("members").document(targetAdmin.userId)
             val selfRef = bizRef.collection("members").document(currentOwnerUid)
+            val auditRef = bizRef.collection("audit_logs").document()
 
-            val batch = db.batch()
-            batch.update(
-                bizRef,
-                mapOf(
-                    "ownerUid" to targetAdmin.userId,
-                    "ownerEmail" to targetAdmin.email.take(200),
-                    "updatedAt" to nowTs
+            db.runTransaction { tx ->
+                // 1. Re-read live documents inside the transaction
+                val bizSnap = tx.get(bizRef)
+                val selfSnap = tx.get(selfRef)
+                val targetSnap = tx.get(targetRef)
+
+                require(bizSnap.exists()) { "Business not found." }
+                require(bizSnap.getString("status") == "ACTIVE") { "Cannot transfer ownership of a closed business." }
+                require(bizSnap.getString("ownerUid") == currentOwnerUid) {
+                    "Only the current primary Owner can transfer ownership."
+                }
+                require(selfSnap.exists() && selfSnap.getString("role") == MemberRole.OWNER.name && selfSnap.getString("status") == MemberStatus.ACTIVE.name) {
+                    "Caller is no longer the active Primary Owner."
+                }
+                require(targetSnap.exists() && targetSnap.getString("role") == MemberRole.ADMIN.name && targetSnap.getString("status") == MemberStatus.ACTIVE.name) {
+                    "Target must be an active Admin to receive primary ownership."
+                }
+
+                val targetEmail = (targetSnap.getString("email") ?: targetAdmin.email).take(200)
+                val targetName = (targetSnap.getString("displayName") ?: targetAdmin.displayName).take(120)
+                val nowTs = FieldValue.serverTimestamp()
+
+                // 2. Atomic update ensuring exactly one primary Owner
+                tx.update(
+                    bizRef,
+                    mapOf(
+                        "ownerUid" to targetAdmin.userId,
+                        "ownerEmail" to targetEmail,
+                        "updatedAt" to nowTs
+                    )
                 )
-            )
-            batch.update(targetRef, mapOf("role" to MemberRole.OWNER.name, "updatedAt" to nowTs))
-            batch.update(selfRef, mapOf("role" to MemberRole.ADMIN.name, "updatedAt" to nowTs))
-            batch.commit().await()
+                tx.update(targetRef, mapOf("role" to MemberRole.OWNER.name, "updatedAt" to nowTs))
+                tx.update(selfRef, mapOf("role" to MemberRole.ADMIN.name, "updatedAt" to nowTs))
+                tx.set(
+                    auditRef,
+                    mapOf(
+                        "businessId" to businessId,
+                        "actorUid" to currentOwnerUid,
+                        "actorName" to currentActorName().take(120),
+                        "actorRole" to MemberRole.OWNER.name,
+                        "action" to "OWNERSHIP_TRANSFERRED",
+                        "entityType" to "BUSINESS",
+                        "entityId" to businessId,
+                        "summary" to "Transferred primary ownership to $targetName ($targetEmail) after Google re-authentication".take(400),
+                        "beforeSummary" to "Owner: $currentOwnerUid",
+                        "afterSummary" to "Owner: ${targetAdmin.userId} (previous Owner demoted to ADMIN)",
+                        "referenceId" to targetAdmin.userId,
+                        "createdAt" to nowTs
+                    )
+                )
+            }.await()
 
+            val linkTs = FieldValue.serverTimestamp()
             runCatching {
                 db.collection("users").document(currentOwnerUid)
                     .collection("business_links").document(businessId)
-                    .update(mapOf("role" to MemberRole.ADMIN.name, "updatedAt" to nowTs)).await()
+                    .update(mapOf("role" to MemberRole.ADMIN.name, "updatedAt" to linkTs)).await()
                 db.collection("users").document(targetAdmin.userId)
                     .collection("business_links").document(businessId)
-                    .update(mapOf("role" to MemberRole.OWNER.name, "updatedAt" to nowTs)).await()
+                    .update(mapOf("role" to MemberRole.OWNER.name, "updatedAt" to linkTs)).await()
             }
 
-            appendAudit(
-                businessId = businessId,
-                actorRole = MemberRole.ADMIN,
-                action = "OWNERSHIP_TRANSFERRED",
-                entityType = "BUSINESS",
-                entityId = businessId,
-                summary = "Transferred primary ownership to ${targetAdmin.displayName} (${targetAdmin.email})",
-                beforeSummary = "Owner: $currentOwnerUid",
-                afterSummary = "Owner: ${targetAdmin.userId}"
-            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -502,6 +543,7 @@ class BusinessRepository(
         taxEnabled: Boolean,
         taxName: String,
         taxRateBps: Long,
+        customTaxRateBps: Long = 0L,
         taxInclusive: Boolean,
         invoicePrefix: String,
         deliveryPrefix: String,
@@ -517,15 +559,18 @@ class BusinessRepository(
         return try {
             val uid = requireUserId()
             val trimmedName = name.trim().take(120)
+            val trimmedCountry = country.trim().take(80)
             require(trimmedName.length >= 2) { "Business name is required." }
+            require(trimmedCountry.isNotEmpty()) { "Country is required." }
             val code = currencyCode.trim().uppercase().take(6)
+            require(code.isNotEmpty()) { "Currency is required." }
             val sym = MoneyMath.symbolFor(code)
             val nowTs = FieldValue.serverTimestamp()
 
             db.collection("businesses").document(businessId).update(
                 mapOf(
                     "name" to trimmedName,
-                    "country" to country.trim().ifBlank { "Philippines" }.take(80),
+                    "country" to trimmedCountry,
                     "currencyCode" to code,
                     "currencySymbol" to sym.take(8),
                     "address" to address.trim().take(300),
@@ -533,15 +578,16 @@ class BusinessRepository(
                     "email" to email.trim().take(200),
                     "taxRegistrationNumber" to taxRegistrationNumber.trim().take(80),
                     "taxEnabled" to taxEnabled,
-                    "taxName" to taxName.trim().ifBlank { "VAT" }.take(40),
+                    "taxName" to taxName.trim().ifBlank { "Tax" }.take(40),
                     "taxRateBps" to taxRateBps.coerceIn(0L, 10000L),
+                    "customTaxRateBps" to customTaxRateBps.coerceIn(0L, 10000L),
                     "taxInclusive" to taxInclusive,
                     "invoicePrefix" to invoicePrefix.trim().ifBlank { "INV" }.take(16),
                     "deliveryPrefix" to deliveryPrefix.trim().ifBlank { "DN" }.take(16),
                     "creditNotePrefix" to creditNotePrefix.trim().ifBlank { "CN" }.take(16),
                     "poPrefix" to poPrefix.trim().ifBlank { "PO" }.take(16),
                     "dateFormat" to dateFormat.trim().ifBlank { "yyyy-MM-dd" }.take(32),
-                    "timeZone" to timeZone.trim().ifBlank { "Asia/Manila" }.take(64),
+                    "timeZone" to timeZone.trim().ifBlank { "UTC" }.take(64),
                     "language" to language.trim().ifBlank { "en" }.take(16),
                     "defaultUnit" to defaultUnit.trim().ifBlank { "case" }.take(24),
                     "invoiceFooter" to invoiceFooter.trim().take(300),

@@ -108,10 +108,10 @@ service cloud.firestore {
       return data.keys().hasOnly([
                'name', 'ownerUid', 'ownerEmail', 'country', 'currencyCode', 'currencySymbol',
                'address', 'phone', 'email', 'taxRegistrationNumber', 'taxEnabled', 'taxName',
-               'taxRateBps', 'taxInclusive', 'invoicePrefix', 'deliveryPrefix', 'creditNotePrefix',
-               'poPrefix', 'nextInvoiceSeq', 'nextDeliverySeq', 'nextCreditNoteSeq', 'nextPoSeq',
-               'dateFormat', 'timeZone', 'language', 'defaultUnit', 'invoiceFooter', 'status',
-               'demoWorkspace', 'createdAt', 'updatedAt'
+               'taxRateBps', 'customTaxRateBps', 'taxInclusive', 'invoicePrefix', 'deliveryPrefix',
+               'creditNotePrefix', 'poPrefix', 'nextInvoiceSeq', 'nextDeliverySeq', 'nextCreditNoteSeq',
+               'nextPoSeq', 'dateFormat', 'timeZone', 'language', 'defaultUnit', 'invoiceFooter',
+               'status', 'demoWorkspace', 'createdAt', 'updatedAt'
              ]) &&
              data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
              data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
@@ -126,6 +126,7 @@ service cloud.firestore {
              data.taxEnabled is bool &&
              data.taxName is string && data.taxName.size() <= 40 &&
              data.taxRateBps is int && data.taxRateBps >= 0 && data.taxRateBps <= 10000 &&
+             (!('customTaxRateBps' in data) || (data.customTaxRateBps is int && data.customTaxRateBps >= 0 && data.customTaxRateBps <= 10000)) &&
              data.taxInclusive is bool &&
              data.invoicePrefix is string && data.invoicePrefix.size() >= 1 && data.invoicePrefix.size() <= 16 &&
              data.deliveryPrefix is string && data.deliveryPrefix.size() >= 1 && data.deliveryPrefix.size() <= 16 &&
@@ -170,7 +171,8 @@ service cloud.firestore {
              data.keys().hasOnly([
                'businessId', 'sku', 'barcode', 'name', 'description', 'category', 'unit',
                'purchaseCostMinor', 'sellingPriceMinor', 'minStockLevel', 'currentStock',
-               'taxCategory', 'taxExempt', 'imageUrl', 'archived', 'createdByUid', 'createdAt', 'updatedAt'
+               'lastMovementId', 'taxCategory', 'customTaxRateBps', 'taxExempt', 'imageUrl',
+               'archived', 'createdByUid', 'createdAt', 'updatedAt'
              ]) &&
              data.businessId == businessId &&
              isNonEmptyString(data.sku, 64) &&
@@ -183,13 +185,37 @@ service cloud.firestore {
              data.sellingPriceMinor is int && data.sellingPriceMinor >= 0 &&
              data.minStockLevel is int && data.minStockLevel >= 0 &&
              data.currentStock is int && data.currentStock >= 0 &&
+             (!('lastMovementId' in data) || isBoundedString(data.lastMovementId, 128)) &&
              isBoundedString(data.taxCategory, 40) &&
+             (!('customTaxRateBps' in data) || (data.customTaxRateBps is int && data.customTaxRateBps >= 0 && data.customTaxRateBps <= 10000)) &&
              data.taxExempt is bool &&
              isBoundedString(data.imageUrl, 500) &&
              data.archived is bool &&
              isNonEmptyString(data.createdByUid, 128) &&
              data.createdAt is timestamp &&
              data.updatedAt is timestamp;
+    }
+
+    function isLedgerBackedStockUpdate(businessId, productId) {
+      let movId = incoming().lastMovementId;
+      let movPath = /databases/$(database)/documents/businesses/$(businessId)/stock_movements/$(movId);
+      let prevMovId = ('lastMovementId' in existing()) ? existing().lastMovementId : '';
+      return incoming().diff(existing()).affectedKeys().hasOnly(['currentStock', 'lastMovementId', 'updatedAt']) &&
+             ('lastMovementId' in incoming()) &&
+             isValidId(movId) &&
+             movId != prevMovId &&
+             !exists(movPath) &&
+             existsAfter(movPath) &&
+             getAfter(movPath).data.businessId == businessId &&
+             getAfter(movPath).data.productId == productId &&
+             getAfter(movPath).data.actorUid == request.auth.uid &&
+             getAfter(movPath).data.balanceAfter == incoming().currentStock && (
+               isBusinessAdminOrOwner(businessId) ||
+               (isActiveMember(businessId) &&
+                incoming().currentStock < existing().currentStock &&
+                getAfter(movPath).data.movementType == 'DELIVERY' &&
+                getAfter(movPath).data.quantityDelta < 0)
+             );
     }
 
     function isValidBatch(data, businessId) {
@@ -287,7 +313,7 @@ service cloud.firestore {
                'createdByName', 'createdAt', 'updatedAt'
              ]) &&
              data.keys().hasOnly([
-               'businessId', 'deliveryNumber', 'invoiceNumber', 'customerId', 'customerName',
+               'businessId', 'deliveryNumber', 'invoiceNumber', 'invoiceId', 'customerId', 'customerName',
                'customerPhone', 'customerAddress', 'deliveryEpochMillis', 'dueEpochMillis', 'status',
                'paymentStatus', 'subtotalMinor', 'discountMinor', 'taxMinor', 'totalMinor', 'cogsMinor',
                'paidAmountMinor', 'creditedAmountMinor', 'balanceDueMinor', 'taxName', 'taxRateBps',
@@ -297,6 +323,7 @@ service cloud.firestore {
              data.businessId == businessId &&
              isNonEmptyString(data.deliveryNumber, 40) &&
              isNonEmptyString(data.invoiceNumber, 40) &&
+             (!('invoiceId' in data) || isBoundedString(data.invoiceId, 128)) &&
              isValidId(data.customerId) &&
              isNonEmptyString(data.customerName, 140) &&
              isBoundedString(data.customerPhone, 40) &&
@@ -328,6 +355,42 @@ service cloud.firestore {
              data.updatedAt is timestamp;
     }
 
+    function isValidInvoice(data, businessId) {
+      return data.keys().hasAll([
+               'businessId', 'invoiceNumber', 'deliveryId', 'deliveryNumber', 'customerId', 'customerName',
+               'issueEpochMillis', 'dueEpochMillis', 'status', 'paymentStatus', 'subtotalMinor',
+               'discountMinor', 'taxMinor', 'totalMinor', 'paidAmountMinor', 'creditedAmountMinor',
+               'balanceDueMinor', 'currencyCode', 'createdByUid', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'businessId', 'invoiceNumber', 'deliveryId', 'deliveryNumber', 'customerId', 'customerName',
+               'issueEpochMillis', 'dueEpochMillis', 'status', 'paymentStatus', 'subtotalMinor',
+               'discountMinor', 'taxMinor', 'totalMinor', 'paidAmountMinor', 'creditedAmountMinor',
+               'balanceDueMinor', 'currencyCode', 'createdByUid', 'createdAt', 'updatedAt'
+             ]) &&
+             data.businessId == businessId &&
+             isNonEmptyString(data.invoiceNumber, 40) &&
+             isBoundedString(data.deliveryId, 128) &&
+             isBoundedString(data.deliveryNumber, 40) &&
+             isValidId(data.customerId) &&
+             isNonEmptyString(data.customerName, 140) &&
+             data.issueEpochMillis is int && data.issueEpochMillis > 0 &&
+             data.dueEpochMillis is int && data.dueEpochMillis > 0 &&
+             data.status in ['OPEN', 'PAID', 'REVERSED'] &&
+             data.paymentStatus in ['UNPAID', 'PARTIAL', 'PAID', 'CREDITED'] &&
+             data.subtotalMinor is int && data.subtotalMinor >= 0 &&
+             data.discountMinor is int && data.discountMinor >= 0 &&
+             data.taxMinor is int && data.taxMinor >= 0 &&
+             data.totalMinor is int && data.totalMinor >= 0 &&
+             data.paidAmountMinor is int && data.paidAmountMinor >= 0 &&
+             data.creditedAmountMinor is int && data.creditedAmountMinor >= 0 &&
+             data.balanceDueMinor is int && data.balanceDueMinor >= 0 &&
+             isNonEmptyString(data.currencyCode, 6) &&
+             isNonEmptyString(data.createdByUid, 128) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
     function isValidPayment(data, businessId) {
       return data.keys().hasAll([
                'businessId', 'customerId', 'customerName', 'deliveryId', 'invoiceNumber',
@@ -336,9 +399,9 @@ service cloud.firestore {
              ]) &&
              data.keys().hasOnly([
                'businessId', 'customerId', 'customerName', 'deliveryId', 'invoiceNumber',
-               'amountMinor', 'method', 'reference', 'notes', 'paymentEpochMillis', 'status',
-               'idempotencyKey', 'recordedByUid', 'recordedByName', 'reversedByUid', 'reversalReason',
-               'createdAt', 'updatedAt'
+               'amountMinor', 'unallocatedMinor', 'method', 'reference', 'notes', 'paymentEpochMillis',
+               'status', 'idempotencyKey', 'recordedByUid', 'recordedByName', 'reversedByUid',
+               'reversalReason', 'createdAt', 'updatedAt'
              ]) &&
              data.businessId == businessId &&
              isValidId(data.customerId) &&
@@ -346,6 +409,7 @@ service cloud.firestore {
              isBoundedString(data.deliveryId, 128) &&
              isBoundedString(data.invoiceNumber, 40) &&
              data.amountMinor is int && data.amountMinor > 0 &&
+             (!('unallocatedMinor' in data) || (data.unallocatedMinor is int && data.unallocatedMinor >= 0)) &&
              data.method in ['CASH', 'BANK_TRANSFER', 'CHECK', 'MOBILE_MONEY', 'CARD'] &&
              isBoundedString(data.reference, 100) &&
              isBoundedString(data.notes, 300) &&
@@ -358,6 +422,26 @@ service cloud.firestore {
              (!('reversalReason' in data) || isBoundedString(data.reversalReason, 300)) &&
              data.createdAt is timestamp &&
              data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentAllocation(data, businessId) {
+      return data.keys().hasAll([
+               'businessId', 'paymentId', 'invoiceId', 'deliveryId', 'invoiceNumber',
+               'customerId', 'allocatedAmountMinor', 'actorUid', 'createdAt'
+             ]) &&
+             data.keys().hasOnly([
+               'businessId', 'paymentId', 'invoiceId', 'deliveryId', 'invoiceNumber',
+               'customerId', 'allocatedAmountMinor', 'actorUid', 'createdAt'
+             ]) &&
+             data.businessId == businessId &&
+             isValidId(data.paymentId) &&
+             isBoundedString(data.invoiceId, 128) &&
+             isBoundedString(data.deliveryId, 128) &&
+             isNonEmptyString(data.invoiceNumber, 40) &&
+             isValidId(data.customerId) &&
+             data.allocatedAmountMinor is int && data.allocatedAmountMinor > 0 &&
+             isNonEmptyString(data.actorUid, 128) &&
+             data.createdAt is timestamp;
     }
 
     function isValidSupplier(data, businessId) {
@@ -611,7 +695,6 @@ service cloud.firestore {
 
       allow update: if isSignedIn() &&
                        isValidId(businessId) &&
-                       isValidBusiness(incoming()) &&
                        incoming().createdAt == existing().createdAt &&
                        isValidTimestamp(incoming().updatedAt) && (
                          // Action A: Owner updates business settings or closes business
@@ -621,21 +704,23 @@ service cloud.firestore {
                           incoming().diff(existing()).affectedKeys().hasOnly([
                             'name', 'country', 'currencyCode', 'currencySymbol', 'address', 'phone',
                             'email', 'taxRegistrationNumber', 'taxEnabled', 'taxName', 'taxRateBps',
-                            'taxInclusive', 'invoicePrefix', 'deliveryPrefix', 'creditNotePrefix',
-                            'poPrefix', 'dateFormat', 'timeZone', 'language', 'defaultUnit',
-                            'invoiceFooter', 'status', 'updatedAt'
-                          ])) ||
+                            'customTaxRateBps', 'taxInclusive', 'invoicePrefix', 'deliveryPrefix',
+                            'creditNotePrefix', 'poPrefix', 'dateFormat', 'timeZone', 'language',
+                            'defaultUnit', 'invoiceFooter', 'status', 'updatedAt'
+                          ]) &&
+                          isValidBusiness(incoming())) ||
                          // Action B: Owner transfers primary ownership atomically with member role swap
                          (isBusinessOwner(businessId) &&
                           existing().status == 'ACTIVE' &&
                           incoming().ownerUid != existing().ownerUid &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['ownerUid', 'ownerEmail', 'updatedAt']) &&
+                          isNonEmptyString(incoming().ownerUid, 128) &&
+                          isBoundedString(incoming().ownerEmail, 200) &&
                           getAfter(memberPath(businessId, incoming().ownerUid)).data.role == 'OWNER' &&
                           getAfter(memberPath(businessId, incoming().ownerUid)).data.status == 'ACTIVE' &&
                           getAfter(memberPath(businessId, request.auth.uid)).data.role == 'ADMIN') ||
                          // Action C: Active member increments document sequence numbers atomically
-                         (isActiveMember(businessId) &&
-                          existing().status == 'ACTIVE' &&
+                         (existing().status == 'ACTIVE' &&
                           incoming().ownerUid == existing().ownerUid &&
                           incoming().diff(existing()).affectedKeys().hasOnly([
                             'nextInvoiceSeq', 'nextDeliverySeq', 'nextCreditNoteSeq', 'nextPoSeq', 'updatedAt'
@@ -643,7 +728,8 @@ service cloud.firestore {
                           incoming().nextInvoiceSeq >= existing().nextInvoiceSeq &&
                           incoming().nextDeliverySeq >= existing().nextDeliverySeq &&
                           incoming().nextCreditNoteSeq >= existing().nextCreditNoteSeq &&
-                          incoming().nextPoSeq >= existing().nextPoSeq)
+                          incoming().nextPoSeq >= existing().nextPoSeq &&
+                          isActiveMember(businessId))
                        );
 
       allow delete: if false;
@@ -758,11 +844,10 @@ service cloud.firestore {
                             incoming().diff(existing()).affectedKeys().hasOnly([
                               'sku', 'barcode', 'name', 'description', 'category', 'unit',
                               'purchaseCostMinor', 'sellingPriceMinor', 'minStockLevel',
-                              'taxCategory', 'taxExempt', 'imageUrl', 'archived', 'updatedAt'
+                              'taxCategory', 'customTaxRateBps', 'taxExempt', 'imageUrl', 'archived', 'updatedAt'
                             ])) ||
-                           // Action B: Ledger-backed stock balance update inside atomic transaction
-                           (isActiveMember(businessId) &&
-                            incoming().diff(existing()).affectedKeys().hasOnly(['currentStock', 'updatedAt']))
+                           // Action B (FIX 3): Stock balance changes ONLY when paired atomically with a brand-new matching stock_movements doc
+                           isLedgerBackedStockUpdate(businessId, productId)
                          );
 
         allow delete: if false;
@@ -901,6 +986,44 @@ service cloud.firestore {
         allow delete: if false;
       }
 
+      // ---- 3f-2. Invoices (FIX 6 Multi-Invoice Payment Allocation) ----
+      match /invoices/{invoiceId} {
+        allow get: if isValidId(businessId) && isValidId(invoiceId) && isActiveMember(businessId);
+        allow list: if isValidId(businessId) && isActiveMember(businessId);
+
+        allow create: if isSignedIn() &&
+                         isValidId(businessId) &&
+                         isValidId(invoiceId) &&
+                         isValidInvoice(incoming(), businessId) &&
+                         incoming().createdByUid == request.auth.uid &&
+                         incoming().status in ['OPEN', 'PAID'] &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isActiveMember(businessId);
+
+        allow update: if isSignedIn() &&
+                         isValidId(businessId) &&
+                         isValidId(invoiceId) &&
+                         isValidInvoice(incoming(), businessId) &&
+                         incoming().businessId == existing().businessId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         existing().status != 'REVERSED' && (
+                           (isActiveMember(businessId) &&
+                            incoming().status in ['OPEN', 'PAID'] &&
+                            incoming().diff(existing()).affectedKeys().hasOnly([
+                              'paidAmountMinor', 'balanceDueMinor', 'paymentStatus', 'status', 'updatedAt'
+                            ])) ||
+                           (isBusinessAdminOrOwner(businessId) &&
+                            incoming().diff(existing()).affectedKeys().hasOnly([
+                              'status', 'paidAmountMinor', 'creditedAmountMinor', 'balanceDueMinor',
+                              'paymentStatus', 'updatedAt'
+                            ]))
+                         );
+
+        allow delete: if false;
+      }
+
       // ---- 3g. Payments ----
       match /payments/{paymentId} {
         allow get: if isValidId(businessId) && isValidId(paymentId) && isActiveMember(businessId);
@@ -931,6 +1054,22 @@ service cloud.firestore {
                          isBusinessAdminOrOwner(businessId);
 
         allow delete: if false;
+      }
+
+      // ---- 3g-2. Payment Allocations (Append-Only Multi-Invoice Ledger — FIX 6) ----
+      match /payment_allocations/{allocationId} {
+        allow get: if isValidId(businessId) && isValidId(allocationId) && isActiveMember(businessId);
+        allow list: if isValidId(businessId) && isActiveMember(businessId);
+
+        allow create: if isSignedIn() &&
+                         isValidId(businessId) &&
+                         isValidId(allocationId) &&
+                         isValidPaymentAllocation(incoming(), businessId) &&
+                         incoming().actorUid == request.auth.uid &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isActiveMember(businessId);
+
+        allow update, delete: if false;
       }
 
       // ---- 3h. Suppliers (Owner & Admin Only) ----
